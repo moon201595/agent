@@ -73,7 +73,7 @@ def test_gain_is_shown_in_parentheses_with_its_base_and_values_stay_aligned():
     heading, rows = po.sections({"_frontier": {"main": main, "external": {"status": "done", "competitors": []}}})[0]
     texts = [t for t, _ in rows]
     # 요약 한 줄이 표 위에(2026-10-15) — 단위가 표에서 확인되면(%) 값에 %, 차이에 %p.
-    assert texts[0] == "요약: 표 I에서 π0.5 + Ours 78.3%은(는) Rival-1 72.3%보다 6.0%p 높다(더 좋음)."
+    assert texts[0] == "요약: 표 I에서 π0.5 + Ours 78.3%은(는) Rival-1 72.3%보다 6.0%p 높다."
     assert texts[1:4] == ["이 논문 · π0.5 + Ours · 78.3 (+39.1) · 표 I · 괄호는 π0.5 39.2 대비 증감",
                          "이 논문 · Base-G + Ours · 66.5 (+25.2) · 괄호는 Base-G 41.3 대비 증감",
                          "같은 표 · Rival-1 · 72.3"]
@@ -133,7 +133,8 @@ def test_reading_point_and_cached_search_wording():
     """이 테스트가 무엇을 망가뜨리면 실패하는가: 읽을 포인트에 "78.3 +39.1" 을 그대로 써서 합으로 읽히게 하거나, 다른 논문 기준 검색 기록을 다시 쓴
     빈 결과를 이 논문의 검색 결과처럼("저자가 비교하지 않은 … 찾지 못했다") 말하면 실패한다."""
     _, main = _main()
-    point = rf.reading_point({"_frontier": {"main": main, "external": None}})
+    above = [{**main[0], "compare": {"status": "above_observed", "best": {"value": 70.0}}}]   # 고른 이유는 근거(같은 척도의 기존 관측)가 있을 때만(2026-11-19)
+    point = rf.reading_point({"_frontier": {"main": above, "external": None}})
     assert "78.3 (+39.1)를 보고" in point and "78.3 +39.1" not in point
     cached = {"status": "done", "competitors": [], "cached_from": "2610.00001", "checked_on": "2026-10-13"}
     texts = [t for t, _ in po.sections({"_frontier": {"main": main, "external": cached}})[0][1]]

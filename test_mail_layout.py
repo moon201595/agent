@@ -1,5 +1,6 @@
 """새 메일 배치와 저장 본문의 재배치는 기존 분석을 바꾸면 안 된다."""
 from html.parser import HTMLParser
+import re
 
 import pytest
 
@@ -15,6 +16,11 @@ class VisibleText(HTMLParser):
 
     def handle_data(self, data):
         self.data.append(data)
+
+
+def evidence_footers(html: str) -> list[str]:
+    """다른 위치에 나온 근거 문구를 푸터로 세지 않는다."""
+    return re.findall(r'<div class="ph-evidence"[^>]*>([^<]*)</div>', html)
 
 
 def test_short_threads_pair_and_long_threads_keep_full_width():
@@ -75,14 +81,19 @@ SAVED = """연구 동향 브리핑 · 2026-10-02
 
 
 def test_saved_render_keeps_all_analysis_and_old_feedback_outside_toggle():
-    """저장 요지·결과·주의·원문을 누락하거나 토글·기존 버튼을 바꾸거나 새 과거 해석을 넣으면 실패한다."""
+    """저장 요지·결과·주의·원문을 누락하거나 토글·기존 버튼을 바꾸거나 새 과거 해석을 넣으면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 근거 태그가 남거나 푸터에서 근거 번호가 빠져도 실패한다.
+    """
     papers = [{"title": "One & Paper", "link": "https://arxiv.org/abs/2609.00001", "_feedback_links": {
         "more": "https://example.com/original-token"}}]
     html = saved_digest.render_html(SAVED, "사용자 <팀>", papers, title_only_count=8)
     text = ''.join(VisibleText(html).data)
-    for expected in ["요지 숫자 76.3%", "고른 이유: 조건", "저장 분석 <unsafe> & 42", "정확도 76.3%, 비교 3.7% [S0012]",
+    for expected in ["요지 숫자 76.3%", "고른 이유: 조건", "저장 분석 <unsafe> & 42", "정확도 76.3%, 비교 3.7%",
                      "[원문 분석 완료] [재현 실패]", "agent 3건", "이미 보낸 논문 2건"]:
         assert expected in text
+    assert "[S0012]" not in text
+    assert evidence_footers(html) == ["근거 · S0012"]
     assert html.count("<details ") == 1 and html.index("원문 분석 완료") < html.index("<details ")
     assert html.index("original-token") > html.index("</details>")
     assert "<unsafe>" not in html and "사용자 &lt;팀&gt;" in html

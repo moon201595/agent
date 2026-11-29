@@ -116,7 +116,7 @@ def test_card_compares_with_the_most_cited_method_even_outside_the_top_three():
     assert texts["같은 표 · FooNet · 62.0 · 인용 1,200회 · ★3.4k · HF 모델 5"] == "https://arxiv.org/abs/2301.00001"
     # 4개 중 인용 수를 확인한 것은 2개(FooNet·BarSys2) — 확인한 범위를 문장에 밝힌다(Codex 검토 P2).
     line = ("→ 이 표의 비교 방법 4개 중 원 논문 인용 수를 확인한 2개에서 가장 많이 인용된 방법과 견주면 Ours 71.0은(는) FooNet(인용 1,200회) 62.0보다 "
-            "9.0 높다(더 좋음).")
+            "9.0 높다.")
     assert texts[line] == ""
     html = digest._render_observation_sections(po.sections({"_frontier": {"main": [r], "external": {}}}))
     assert "<table" in html and 'href="https://arxiv.org/abs/2301.00001"' in html and "인용 1,200회" in html

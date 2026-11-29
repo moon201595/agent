@@ -423,3 +423,26 @@ def test_kst_day_is_pinned_to_mail_header(assets, mail_db, fake_mail, monkeypatc
     for m in fake_mail[0]:
         assert m['subject'].endswith('2026-11-03') and '2026-11-03' in m['html']
     assert json.loads((assets / 'sent.jsonl').read_text())['day'] == '2026-11-03'
+
+
+def test_extra_day_sends_only_that_profile_on_that_date(tmp_path, monkeypatch):
+    """덧붙인 날짜를 무시해 빠진 프로필을 못 메우거나, 그 날짜가 다른 프로필·다른 날까지 열거나, 날짜 칸이 깨졌다고 정규 화·목 절까지 닫으면 실패한다."""
+    import json
+    from datetime import date
+    import research_assets
+    cfg = {"enabled": True, "audience": "all", "weekdays": [1, 3], "max_items": 2, "profiles": ["team_robot", "team_agent"],
+           "extra_days": {"team_agent": ["2026-11-20"]}}
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    item = {"item_id": "gh:o/r", "status": "ready", "added_at": "2026-11-19"}
+    monkeypatch.setattr(research_assets, "load_items", lambda base: [dict(item, profile_id=p) for p in ("team_agent", "team_robot")])
+    friday, next_friday, tuesday = date(2026, 11, 20), date(2026, 11, 27), date(2026, 11, 24)
+    assert [r["profile_id"] for r in research_assets.pick_for_mail("team_agent", friday, tmp_path)] == ["team_agent"]
+    assert research_assets.pick_for_mail("team_robot", friday, tmp_path) == []
+    assert research_assets.pick_for_mail("team_agent", next_friday, tmp_path) == []
+    cfg["extra_days"] = {"team_agent": ["2026-11-20", "2026-02-31"]}             # 없는 날짜가 섞이면 그 프로필 목록 전체를 버린다
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    assert research_assets.pick_for_mail("team_agent", friday, tmp_path) == []
+    cfg["extra_days"] = ["2026-11-20"]                                           # 깨진 모양
+    (tmp_path / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    assert research_assets.pick_for_mail("team_robot", tuesday, tmp_path)
+    assert research_assets.pick_for_mail("team_agent", friday, tmp_path) == []

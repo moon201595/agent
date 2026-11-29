@@ -121,7 +121,8 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
   `research_frontier.py`(성능 동향 — `arxiv_tables` 표 셀 → `performance_results` → 관측 DB `frontier_store` → 프로필·날짜마다 최대 5편 `external_evidence` 외부 비교(`research_frontier.MAX_EXTERNAL_PER_DAY`),
   우열 계산 금지·"관측 범위"만) · `adoption_signals.py`(인용·공식 GitHub·HF — 성능과 섞지 않는 관측값, 판정어 없음).
 - `research_assets.py`(화·목 "참고 자료" 절 — 저장소 `<data>/research_assets/` 의 config·items·sent.jsonl, 운영자만/팀 전체 `audience`) ·
-  `research_assets_collect.py`(주 1회 과업별 GitHub·HF 검색 → 공식 사실 → Claude 선정 → Python 근거 대조 → Codex 사실 대조, `run_daily_scan.sh` 가 **발송 뒤** 부른다).
+  `research_assets_collect.py`(주 1회 과업별 GitHub·HF 검색 → 공식 사실 → Claude 선정 → Python 근거 대조 → Codex 사실 대조, `run_daily_scan.sh` 가 **발송 뒤** 부른다.
+  그 주가 끝났어도 안 보낸 ready 가 `max_items` 보다 적은 프로필은 매 근무일 보충한다 — 2026-11-19). 화·목 밖 1회 발송은 config `extra_days`.
   링크·라이선스·버전은 Python 이 API 값으로만 쓴다 — 모델 출력 스키마에 그 칸이 없다. 과업 목록(`tasks.json`)은 검색 키워드와 섞지 않는다(PROGRESS §271).
 - `external_scout.py` — 주 1회 **검색 바깥** 정찰(GPT 웹검색) → S2 공식 제목·초록으로 신원 확인 → 발견 직전 스캔 기준 놓침 단계 → Claude 검증 →
   주간 브리프 `E` 근거. 정찰의 평가·순위는 버린다. 외부 근거만으로 키워드를 더하려면 **놓친 외부 논문 2편 이상·가중치 0.7 이하·관심 밖 반응과

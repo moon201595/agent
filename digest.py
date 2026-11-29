@@ -157,10 +157,10 @@ def reader_guide(count: int, buttons: bool = False, values: bool = False) -> lis
     """2026-10-22 처음 받는 동료들이 "무슨 말인지 모르겠다" — 구성과 표시의 뜻을 맨 위에 짧게 둔다.
     별점은 2026-09-15 사용자 결정으로 메일에서 뺐으므로 언급하지 않는다. 버튼 문장은 버튼이 실린 메일에만 쓴다."""
     lines = ["이 메일 읽는 법",
-             "① 연구 동향: 최근 3주 동안 여러 날 이어서 나온 주제가 어떻게 바뀌어 왔는지 설명합니다.",
+             "① 연구 동향: 최근 3주 동안의 브리핑을 바탕으로 주제가 어떻게 바뀌어 왔는지 설명합니다.",
              "② 오늘의 연구 흐름: 오늘 찾은 논문들을 같은 문제끼리 묶어 무엇이 나왔는지 설명합니다.",
              f"③ 오늘의 핵심 논문 {count}편: 관련도가 가장 높은 논문의 요약입니다. ‘상세 분석’을 펼치면 방법·실험·결과가 나옵니다.",
-             "흐름마다 아래에 근거가 된 논문 목록이 있습니다. (해석)이 붙은 문장은 논문이 직접 한 말이 아니라 에이전트의 해석입니다."]
+             "흐름마다 아래에 근거가 된 논문 목록이 있습니다. (해석)이 붙은 문장은 에이전트의 해석입니다."]
     if values:
         lines.append("카드의 ‘핵심 아이디어·활용 가능성·세미나에서 볼 점’은 에이전트의 해석이고, 활용 가능성의 ‘제안’은 논문 내용이 아닙니다.")
     if buttons:
@@ -183,8 +183,11 @@ def readable_label(text: str) -> str:
         return f"코드 동작을 확인하지 못함 — {stage}: {reason}"
     text = re.sub(r"코드 재현 실패 — ([^·\]\n]+?) · ([^\]\n]+)", repro, text)
     text = text.replace("코드 저장소를 찾지 못해 재현하지 못함", "코드 저장소를 찾지 못해 동작을 확인하지 못함")
-    text = re.sub(r"`([^`]+)` 관심축과 직접 연관\.", r"관심 키워드 '\1'에 해당.", text)
+    # 관심 키워드 문장은 지운다 — 카드 아래 키워드 칩과 겹친다(2026-11-19 사용자: "고른 이유는 타당한 이유가 있을 때만").
+    text = re.sub(r"(읽을 포인트 — )`[^`]+` 관심축과 직접 연관\.\s*", r"\1", text)
     text = text.replace("읽을 포인트 — ", "고른 이유: ")
+    if text.strip() in ("고른 이유:", "읽을 포인트 —"):
+        return ""          # 키워드 문장만 있던 옛 줄 — 비운 머리말만 남기지 않는다
     text = re.sub(r"⚠ 원문 (\d+)%만 반영", r"⚠ 요약할 때 원문 중 \1%만 사용", text)
     if text.startswith("코드:"):
         text = text.replace("이 논문의 저장소는 없음", "이 논문의 코드 저장소를 찾지 못함")
@@ -342,7 +345,7 @@ _SECTION_RE = None  # 아래에서 정의(모듈 상단 import 순서 유지)
 # 실제 요약 8편으로 이 상한을 잠근다.
 _ONE_LINER_CHARS = 300
 _OVERVIEW_BULLETS, _OVERVIEW_CHARS = 3, 350
-_METHOD_BULLETS, _METHOD_CHARS = 4, 300
+_METHOD_BULLETS, _METHOD_CHARS = 5, 300   # 입력·출력을 두 줄로 나눠(2026-11-19) 다섯 항목 — 넷이면 재현 자원(GPU·학습 시간)이 잘린다(Codex 검토)
 _SETUP_BULLETS, _SETUP_CHARS = 4, 300
 _RESULT_BULLETS, _RESULT_CHARS = 3, 500
 _LIMIT_CHARS = 350
@@ -1233,7 +1236,7 @@ def _paper_entry(idx: int, paper: dict) -> str:
         lines.append("   본문 비공개 — 초록만 보고 정리한 것이다")
         for ln in paper["abstract_brief"].strip().splitlines():
             if _plain(ln):
-                lines.append(f"     {_plain(ln)}")
+                lines.append(f"     {_reader(ln)}")
         lines.append(f"   [{DEPTH_ABSTRACT}]")
     elif deep_status.startswith("failed"):
         reason = deep_status.split(":", 1)[1].strip() if ":" in deep_status else "사유 미상"
@@ -1260,7 +1263,7 @@ def _paper_entry(idx: int, paper: dict) -> str:
             # 받는다** — 그건 안 된다. 평문은 길어도 다 싣는다.
             gist = _one_line_gist(paper, sections)
             if gist:
-                lines.append(f"   {_clip(gist, _GIST_CHARS)}")
+                lines.append(f"   {mail_document.reader_text(_clip(gist, _GIST_CHARS))}")
             point = reading_point(paper)
             if point:
                 lines.append(f"   읽을 포인트 — {point}")
@@ -1268,15 +1271,15 @@ def _paper_entry(idx: int, paper: dict) -> str:
                                ("실험 설정", "setup"), ("핵심 결과", "results")):
                 if sections.get(key):
                     lines.append(f"   {label} :")
-                    lines += [f"     - {_plain(b)}" for b in sections[key]]
+                    lines += [f"     - {_reader(b)}" for b in sections[key]]
             comparisons = _comparison_rows(paper)
             if comparisons:
                 lines.append("   성능 비교 :")
                 lines += [f"     - {text}" + (f" <{url}>" if url else "") for text, url in comparisons]
             if sections.get("author_limits"):
-                lines.append(f"   저자가 명시한 한계 : {_plain(sections['author_limits'])}")
+                lines.append(f"   저자가 명시한 한계 : {_reader(sections['author_limits'])}")
             if sections["limits"]:
-                lines.append(f"   요약자의 해석 : {_plain(sections['limits'])}")
+                lines.append(f"   요약자의 해석 : {_reader(sections['limits'])}")
         else:
             lines.append(f"   초록 발췌 : {_abstract_excerpt(paper)}")
         # 수치 검증 표시("[검증 22/22 통과]")는 메일에서 뺐다(2026-09-14 사용자 결정: 받는 사람에게 의미가 없다).
@@ -1294,6 +1297,7 @@ def _paper_entry(idx: int, paper: dict) -> str:
     if link:
         lines.append(f"   {link}")
     lines += _feedback_buttons_text(paper)
+    # 근거 번호 지우기는 요약 줄에만(아래 _reader) — 카드 전체에 걸면 제목·링크 속 대괄호까지 지웠다(Codex 검토 2026-11-19).
     return "\n".join(mail_document.nominal_line(line) for line in lines)
 
 
@@ -1399,6 +1403,11 @@ def _detex(fragment: str) -> str:
     out = _TEX_CMD_RE.sub(lambda m: _TEX_SYMBOLS.get(m.group(1), m.group(1)), out)
     out = _TEX_BRACE_RE.sub("", out)
     return re.sub(r"\s+", " ", out).strip()
+
+
+def _reader(line: str) -> str:
+    """메일 요약 줄 — 마크다운을 걷고 문장 근거 번호·확인 등급을 지운다(2026-11-19 사용자: "읽는 데 방해된다")."""
+    return mail_document.reader_text(_plain(line))
 
 
 def _plain(line: str) -> str:
@@ -2667,7 +2676,7 @@ _SUMMARY_LABEL_RE = re.compile(r"^([^:：\n]{1,30}?\s*[:：])(?=\s|$)")
 
 def _summary_label_html(text: str) -> str:
     """요약의 항목명(콜론까지)을 굵게 해 값과 구분한다(2026-09-10 사용자 요청, 2026-09-12 일반화)."""
-    escaped = _esc(mail_document.nominal_line(text))
+    escaped = _esc(mail_document.mail_line(text))
     return _SUMMARY_LABEL_RE.sub(r"<strong>\1</strong>", escaped, count=1)
 
 

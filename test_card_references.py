@@ -120,7 +120,7 @@ def test_card_shows_references_without_a_difference_sentence_and_renders_as_tabl
                          "다른 구획 참고 · Flow-X · 50.2 ± 1.2 · 표 2 Open baselines 구획 · 평가 조건 미검증 · 직접 우열 비교 불가"]
     sentences = [t for t in texts if t.startswith(("→ ", po.LEAD_PREFIX)) and "높다" in t]
     # 열 머리 "Overall (%)" 라 단위가 확인된다 — 값에 %, 차이에 %p. 오차 꼬리 앞에 % 를 붙인다("51.2% ± 1.0").
-    assert sentences == ["요약: 표 2 Pair A-B 구획에서 NewMethod (ours) 66.5%은(는) Avg. of Solo 51.2% ± 1.0보다 15.3%p 높다(더 좋음)."]
+    assert sentences == ["요약: 표 2 Pair A-B 구획에서 NewMethod (ours) 66.5%은(는) Avg. of Solo 51.2% ± 1.0보다 15.3%p 높다."]
     p = {"arxiv_id": "2610.00001", "title": "Study", "link": "https://arxiv.org/abs/2610.00001", "deep_status": "abstract_only",
          "abstract_brief": "요지", "_frontier": {"main": [m]}, "_score": {}}
     scan = {"papers": [p], "total_found": 1}
@@ -129,7 +129,7 @@ def test_card_shows_references_without_a_difference_sentence_and_renders_as_tabl
     restored = saved_digest.render_html(plain, "팀", [{"title": "Study", "link": p["link"]}])
     start = html.index('<div style="font-size:13.5px;font-weight:700;color:#0B5F68;">' + heading)
     box = html[start:html.index("</table>", start)]
-    assert "<table" in box and ">같은 표의 다른 실험 묶음(참고)</td>" in box
+    assert "<table" in box and ">비교 방법(다른 실험 조건)</td>" in box
     for lead, tail in (("66.5", "(+15.3)"), ("51.2", "± 1.0"), ("52.4", "± 1.6")):                 # 앞 수치와 꼬리는 다른 칸 — 앞 수치끼리 세로로 맞는다
         assert f">{lead}</td><td " in box and f">{tail}</td>" in box
     assert box in restored

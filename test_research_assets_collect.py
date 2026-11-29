@@ -187,7 +187,7 @@ def test_codex_fail_rejects_and_codex_error_keeps_pending_then_retries(tmp_path)
     assert item["status"] == "rejected" and item["review"]["problems"] == ["원문에 없는 기능"]
 
     other = tmp_path / "second"
-    _setup(other)
+    _setup(other, config={"enabled": True, "audience": "operator", "weekdays": [1, 3], "max_items": 1, "profiles": ["team_robot"]})   # 재고 1건이 다음 메일 한 번 치(max_items 1)라 보충 없이 주간 가드가 선다
     rac.run(other, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner(review_error=True))
     assert _items(other)[0]["status"] == "pending_review"
     # 그 주는 "끝남"으로 기록됐어도(검색·선정은 성공) 다음 근무일 실행이 보류 항목을 다시 대조한다 — 검색은 다시 안 한다.
@@ -210,7 +210,7 @@ def test_review_payload_carries_source_and_mail_pick_drops_it(tmp_path):
 
 def test_weekly_guard_and_failure_marks_partial(tmp_path):
     """같은 주 재실행 막기를 빼거나, 선정 실패를 '끝난 주'로 기록해 그 주 재시도를 막으면 실패한다."""
-    _setup(tmp_path)
+    _setup(tmp_path, config={"enabled": True, "audience": "operator", "weekdays": [1, 3], "max_items": 1, "profiles": ["team_robot"]})   # 재고가 다음 메일 한 번 치 이상일 때의 주간 가드(보충은 아래 시험)
     failing = rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner(select_error=True))
     assert failing["status"] == "partial"
     again = rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner())
@@ -692,3 +692,52 @@ def test_long_description_is_kept_for_paper_link_but_cut_for_model():
     cand = {"cid": "gh:o/r", "kind": "github", "title": "o/r", "description": desc, "source_text": "", "arxiv": None}
     payload = json.loads(rac.select_payload(rac.Task("p", "T", "t", "n", ["q"]), [cand]))
     assert len(payload["candidates"][0]["description"]) == 500
+
+
+def test_low_stock_tops_up_after_weekly_run_only_for_short_profiles(tmp_path, monkeypatch):
+    """그 주 수집이 끝났다는 이유로 재고가 다음 메일 한 번 치(max_items)보다 적은 프로필을 그냥 두거나(11/19 에이전트 메일에 참고 자료가 빠졌다),
+    재고가 넉넉한 프로필까지 다시 모으면 실패한다."""
+    config = {"enabled": True, "audience": "operator", "weekdays": [1, 3], "max_items": 2, "profiles": ["team_robot", "team_agent"]}
+    tasks = {"team_robot": [{"task_id": "RB-05", "title": "장갑 원격조작", "needs": "리타게팅", "queries": ["hand retargeting"]}],
+             "team_agent": [{"task_id": "AG-01", "title": "규칙 엔진", "needs": "판정", "queries": ["rule engine"]}]}
+    _setup(tmp_path, tasks=tasks, config=config)
+    rac.save_state(tmp_path, {"done_week": rac.week_key(DAY)})
+    counts = {"team_robot": 2, "team_agent": 0}
+    monkeypatch.setattr(rac, "ready_unsent_count", lambda base, profile_id, audience: counts[profile_id])
+    summary = rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner())
+    assert summary["topup"] is True and list(summary["profiles"]) == ["team_agent"]   # 넉넉한 로봇은 건드리지 않는다
+    assert summary["profiles"]["team_agent"]["tasks"] == ["AG-01"]
+    counts["team_agent"] = 2
+    assert rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner())["status"] == "already_done"
+
+
+def test_python_rejected_pick_is_remembered_and_not_selected_again(tmp_path):
+    """Python 검증(이름 불일치 등)에서 거절한 후보를 기억하지 않아 다음 보충 때 같은 후보를 다시 검색·선정에 올리면 실패한다(Codex 검토 2026-11-19)."""
+    _setup(tmp_path)
+    bad = {**GOOD_PICK, "name": "전혀 다른 이름 — 설명"}
+    rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner(picks=[bad]))
+    assert "gh:dexsuite/dex-retargeting" in rac.load_state(tmp_path)["python_rejected"]
+    again = FakeRunner(picks=[bad])
+    rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=again, force=True)
+    offered = [c["cid"] for p in again.select_payloads for c in p.get("candidates", [])]
+    assert "gh:dexsuite/dex-retargeting" not in offered
+
+
+def test_failed_task_rotates_behind_untried_tasks():
+    """검색·선정이 실패한 과업이 모은 날이 안 바뀌었다는 이유로 매일 맨 앞에 서서 뒤 과업을 굶기면 실패한다(Codex 검토 2026-11-19)."""
+    tasks = [rac.Task("p", "A", "a", "", ["q"]), rac.Task("p", "B", "b", "", ["q"]), rac.Task("p", "C", "c", "", ["q"])]
+    state = {"last_tried": {"p:A": "2026-11-19", "p:B": "2026-11-19"}}
+    assert [t.task_id for t in rac.choose_tasks(tasks, "p", state)] == ["C", "A"]
+
+
+def test_pending_reviews_are_capped_per_run(tmp_path):
+    """보류 사실 대조를 한 실행에 전부 돌려 보충 검색의 시간 예산을 다 써 버리면 실패한다(Codex 검토 2026-11-19 재현: 매일 partial)."""
+    _setup(tmp_path, config={"enabled": True, "audience": "operator", "weekdays": [1, 3], "max_items": 1, "profiles": ["team_robot"]})
+    rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=FakeRunner(review_error=True))
+    base_item = _items(tmp_path)[0]
+    extra = [{**base_item, "item_id": f"gh:o/r{i}", "checked_at": f"2026-11-0{i}"} for i in range(1, 5)]
+    research_assets.upsert_items(extra, tmp_path)
+    assert sum(i["status"] == "pending_review" for i in _items(tmp_path)) == 5
+    runner = FakeRunner(review_error=True)
+    rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=runner)
+    assert len(runner.review_payloads) == rac.PENDING_PER_RUN == 2

@@ -159,8 +159,8 @@ def test_reading_point_does_not_promote_partial_conditions_to_full_agreement():
     main = {'benchmark': 'Bench', 'metric': 'Success', 'text': '85.4%', 'compare': {'status': 'first'}}
     external = {'status': 'done', 'competitors': [{'status': 'verified', 'same_task': True, 'task_note': '같은 과제 지표', 'column_path': ['Success'], 'table_label': 'Table 1', 'same_conditions': True, 'differences': [], 'unverified_differences': 0}]}
     point = research_frontier.reading_point({'_frontier': {'main': [main], 'external': external}})
-    assert '일부 조건 대조 기록' in point and '전체 평가 조건의 일치는 별도 확인' in point
-    assert '같은 조건으로 확인한' not in point
+    assert point == ''          # 일부 조건만 대조됐으면 고른 이유가 아니다 — 비교 상자가 주의 사항으로 말한다(2026-11-19)
+    assert '같은 조건으로 확인한' not in point and '4가지' not in point
 
 
 def test_digest_keeps_grounded_results_and_full_signals_above_detail_toggle(monkeypatch):

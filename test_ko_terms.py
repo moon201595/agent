@@ -151,3 +151,30 @@ def test_saved_narrative_fixes_body_and_story(tmp_path):
     assert body == "에이전트 메모리와 월드 모델"
     thread = json.loads(raw)["story"]["threads"][0]
     assert thread == {"title": "메모리와 컨텍스트", "body": "메모리를 줄인다 [P1:A]", "papers": ["P1"]}
+
+
+def test_cli_prompt_arguments_never_start_with_a_dash(monkeypatch):
+    """프롬프트를 CLI 인자로 넘기는 곳에서 인자가 '-' 로 시작하면 실패한다 — claude·codex 가 옵션으로 읽어 "unknown option" 으로 거부했다
+    (2026-11-19 실측: 규칙 앞머리 "- 기술 용어 표기" 때문에 참고 자료 선정 4건이 전부 claude_exit, 주간 관리 제안·판정도 같은 길)."""
+    import shutil
+    import agent_maintenance as am
+    import research_assets_collect as rac
+    assert not ko_terms.PROMPT_RULE.lstrip().startswith("-")
+    seen: list[list[str]] = []
+
+    def capture(argv, stdin_text, timeout, cwd):
+        seen.append(list(argv))
+        raise am.StepError("captured")
+
+    monkeypatch.setattr(shutil, "which", lambda name, path=None: f"/usr/bin/{name}")
+    monkeypatch.setattr(am, "_run", capture)
+    monkeypatch.setattr(rac, "_cli", capture)
+    for call in (lambda: am.HeadlessRunner().propose("{}"), lambda: am.HeadlessRunner().judge("{}"),
+                 lambda: rac.HeadlessRunner().select("{}"), lambda: rac.HeadlessRunner().review("{}")):
+        with pytest.raises(Exception):
+            call()
+    assert len(seen) == 4
+    for argv in seen:
+        # 프롬프트 자리를 직접 본다 — claude 는 -p 바로 뒤, codex exec 는 마지막 인자(Codex 검토: 긴 스키마 인자만 보면 -p 값을 바꿔도 통과했다).
+        prompt = argv[argv.index("-p") + 1] if argv[1:2] == ["-p"] else argv[-1]
+        assert len(prompt) > 80 and not prompt.lstrip().startswith("-"), argv[:3]
