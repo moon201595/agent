@@ -32,7 +32,9 @@ def test_internal_codes_become_korean_and_unknown_codes_are_kept():
     assert digest.readable_label("[코드 재현 실패 — build · build_failed]") == "[코드 동작을 확인하지 못함 — 설치: 설치 단계에서 실패]"
     assert "설치할 대상 파일" in digest.readable_label("[코드 재현 실패 — no_target · no_install_target]")
     assert "weird_code" in digest.readable_label("[코드 재현 실패 — run · weird_code]")
-    assert digest.readable_label("읽을 포인트 — `LLM agent` 관심축과 직접 연관.") == "고른 이유: 관심 키워드 'LLM agent'에 해당."
+    # 옛 메일 재발송: 관심 키워드 문장은 지운다(칩과 겹침, 2026-11-19 사용자) — 뒤의 다른 근거는 남긴다.
+    assert digest.readable_label("읽을 포인트 — `LLM agent` 관심축과 직접 연관. A에서 B 1.0를 보고함.") == "고른 이유: A에서 B 1.0를 보고함."
+    assert digest.readable_label("읽을 포인트 — `LLM agent` 관심축과 직접 연관.") == ""
     assert digest.readable_heading("이번 실행에서 걸러진 것: 조건 불일치 662건").startswith("이번 검색에서 선정하지 않은 이유")
 
 
@@ -85,3 +87,24 @@ def test_negative_number_at_paragraph_start_survives():
     out, _ = trend_report._fit("첫 설명 [P2:A].\n-0.5%의 오차를 보고했다 [P1:A].\n- 목록처럼 시작했다 [P1:A].",
                                {1, 2}, {"P1:A", "P2:A"}, trend_report._STORY_LIMITS["body"], paragraphs=True)
     assert out.split("\n")[1].startswith("-0.5%") and out.split("\n")[2].startswith("목록처럼")
+
+
+def test_reader_text_strips_marks_but_keeps_code_links_and_star_counts():
+    """요약 줄의 근거 번호·확인 등급을 남기거나, 코드·링크 속 대괄호와 GitHub 별 수(★1.3k)까지 지우면 실패한다(Codex 검토 2026-11-19)."""
+    import mail_document
+    assert mail_document.reader_text("87.6%였다 — 본문 5.1절 [S0110], [S0115] ★★★.") == "87.6%였다 — 본문 5.1절."
+    assert mail_document.reader_text("0.990을 달성했다(본문 V-A절 [S0153] ★★★).") == "0.990을 달성했다(본문 V-A절)."
+    for kept in ("`scores[S0001]` 를 쓴다", "https://example.org/models/[S0001] 참고", "공식 GitHub ★1.3k · Fork 3"):
+        assert mail_document.reader_text(kept) == kept
+    assert mail_document.nominal_line("값 [S0001] ★★★") == "값 [S0001] ★★★"      # 운영 화면은 근거 번호를 본다
+
+
+def test_method_cap_keeps_every_template_item():
+    """요약 템플릿의 방법 상세 필수 항목 수보다 메일에 싣는 방법 줄 상한이 작아 뒤 항목(재현 자원)이 잘리면 실패한다 —
+    입력·출력을 두 줄로 나눠 다섯 항목이 됐다(2026-11-19, Codex 검토)."""
+    from pathlib import Path
+    template = Path("prompts/summary_template.md").read_text(encoding="utf-8")
+    body = template.split("### 방법 상세", 1)[1].split("###", 1)[0]
+    items = [line for line in body.splitlines() if line.startswith("- ")]
+    assert [i.split(" :")[0] for i in items[:2]] == ["- 입력", "- 출력"]
+    assert digest._METHOD_BULLETS >= len(items) == 5

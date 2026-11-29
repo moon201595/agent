@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 import json
+import re
 import logging
 import os
 from pathlib import Path
@@ -150,11 +151,32 @@ def upsert_items(items: list[dict], base: Path) -> list[str]:
     return errors
 
 
+def _extra_days(cfg: dict) -> dict[str, set[str]]:
+    """화·목 밖에 한 번 더 싣는 날 — 재고가 바닥나 절이 빠진 프로필을 다음 근무일에 메울 때 쓴다(2026-11-19 사용자: "누락된 거면 내일 보내").
+    `{"profile_id": ["YYYY-MM-DD", ...]}` 모양이 아니면 무시한다 — 덧붙인 날짜가 깨졌다고 정규 화·목 절까지 닫지 않는다.
+    한 프로필의 목록에 하나라도 깨진 값(없는 날짜·다른 표기·다른 타입)이 있으면 그 프로필 목록 전체를 버린다(Codex 검토 2026-11-19)."""
+    raw = cfg.get('extra_days')
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, set[str]] = {}
+    for profile_id, days in raw.items():
+        if not isinstance(profile_id, str) or not isinstance(days, list):
+            continue
+        try:
+            if all(isinstance(d, str) and date.fromisoformat(d).isoformat() == d for d in days):
+                out[profile_id] = set(days)
+        except ValueError:
+            continue
+    return out
+
+
 def pick_for_mail(profile_id: str, day: date, base: Path) -> list[dict]:
     """대상별 소개 이력을 나눠 운영자 시범이 팀의 첫 소개를 소진하지 않게 한다."""
     try:
         cfg = load_config(base)
-        if not cfg or day.weekday() not in cfg['weekdays'] or profile_id not in cfg['profiles']:
+        if not cfg or profile_id not in cfg['profiles']:
+            return []
+        if day.weekday() not in cfg['weekdays'] and day.isoformat() not in _extra_days(cfg).get(profile_id, ()):
             return []
         sent = set()
         path = base / 'sent.jsonl'

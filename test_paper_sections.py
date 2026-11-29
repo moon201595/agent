@@ -9,6 +9,7 @@ import mail_document
 import paper_observations
 import saved_digest
 from test_mail_detail import DETAIL_LINES, Regions
+from test_mail_layout import evidence_footers
 from test_mail_ui import Elements
 
 
@@ -29,11 +30,14 @@ def source_sections():
 
 
 def test_saved_and_new_mail_share_professional_names_and_keep_existing_tables(monkeypatch):
-    """한 경로에 옛 제목이 남거나 이름 변경으로 여섯 행/근거/원 수치/본문 escape를 깨면 실패한다."""
+    """한 경로에 옛 제목이 남거나 여섯 행·원 수치·본문 이스케이프가 깨지면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 태그가 남거나 푸터에서 근거 번호가 빠져도 실패한다.
+    """
     monkeypatch.setattr(digest, 'summary_sections', lambda aid: source_sections())
     old = mail_document.from_lines(DETAIL_LINES, saved_digest._line)
     new = digest._summary_block_html('2609.00001', {'title': 'Paper'}, 'ok')
-    for html in [old, new]:
+    for html, refs in [(old, '근거 · S0011 · S0018 · S0020'), (new, '근거 · S0011 · S0020 · S0018')]:
         r = Regions(html)
         assert r.section_titles == NAMES
         assert len(r.sections) == 6
@@ -41,29 +45,40 @@ def test_saved_and_new_mail_share_professional_names_and_keep_existing_tables(mo
         footer = Elements(html).by_class('ph-evidence')
         assert len(footer) == 1 and footer[0]['tag'] == 'div'
         assert 'font-size:11.5px' in footer[0]['attrs']['style']
-        assert '76.3%' in html and '3.7%' in html and '[S0018]' in html
+        body = ''.join(r.inside + r.outside)
+        assert '76.3%' in body and '3.7%' in body
+        assert '[S' not in body
+        assert evidence_footers(html) == [refs]
         assert '<unsafe>' not in html and '&lt;unsafe&gt;' in html
-        assert '단일 시행 [S0020]' in ''.join(r.inside + r.outside)
+        assert '단일 시행' in body
         assert '일반화 미확인' in ''.join(r.inside + r.outside)
 
 
 def test_professional_names_in_plain_mail_can_be_saved_and_read_back(monkeypatch):
-    """새 이름의 평문을 저장 후 다시 읽을 때 절을 합치거나 토글/내용을 잃으면 실패한다."""
+    """새 이름의 평문을 저장 후 다시 읽을 때 절을 합치거나 토글·수치를 잃으면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 평문이나 복원한 본문에 태그가 남아도 실패한다.
+    """
     monkeypatch.setattr(digest, 'summary_sections', lambda aid: source_sections())
     monkeypatch.setattr(digest, 'injection_label', lambda aid: '')
     paper = {'arxiv_id': '2609.00001', 'title': 'Paper', 'deep_status': 'ok'}
     entry = digest._paper_entry(1, paper)
     for label in NAMES:
         assert label + ' :' in entry
+    assert '76.3% / 기준 3.7%' in entry and '[S' not in entry
     text = '연구 동향 브리핑 · 2026-10-02\n■ 오늘의 핵심 논문 1편 (전체 후보 9건 중)\n' + entry
     html = saved_digest.render_html(text, '팀', [paper])
     r = Regions(html)
     assert r.section_titles == NAMES and r.toggles == 1 and r.open_toggles == 0
-    assert '76.3% / 기준 3.7% [S0018]' in ''.join(r.cards[0]['body'])
+    assert '76.3% / 기준 3.7%' in ''.join(r.cards[0]['body'])
+    assert '[S' not in ''.join(r.inside + r.outside)
 
 
 def test_reference_ids_are_small_footer_metadata_not_a_table_row():
-    """S번호를 잃거나 다른 대괄호의 값을 근거로 만들거나 큰 표 행/카드로 추가하면 실패한다."""
+    """근거 번호를 잃거나 중복하거나 다른 대괄호의 값을 근거로 만들거나 표 행으로 추가하면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 단일·복수 태그가 남거나 원문과 다른 대괄호 표현까지 지워도 실패한다.
+    """
     html = mail_document.from_lines(['연구 개요 :', '원문 [S0003, S0058] [S0003]',
                                      '방법 상세 :', '모델 [S0108] [P1:R] [fake]'], saved_digest._line)
     r = Regions(html)
@@ -73,8 +88,10 @@ def test_reference_ids_are_small_footer_metadata_not_a_table_row():
     assert len(foot) == 1 and foot[0]['tag'] == 'div'
     assert 'font-size:11.5px' in foot[0]['attrs']['style']
     assert html.index('class="ph-evidence"') > html.index('</table>')
-    assert '근거 · S0003 · S0058 · S0108' in ''.join(r.outside)
-    assert '[S0003, S0058]' in ''.join(r.outside)
+    assert evidence_footers(html) == ['근거 · S0003 · S0058 · S0108']
+    body = ''.join(r.outside)
+    assert '원문' in body and '모델 [P1:R] [fake]' in body
+    assert '[S' not in body
     assert '근거 · P1' not in html
     assert 'ph-evidence' not in mail_document.from_lines(['연구 개요 :', '근거 없는 원래 내용'], saved_digest._line)
 

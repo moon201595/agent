@@ -198,14 +198,19 @@ def test_labels_for_incomplete_and_observed_frontier_and_claim_prefix():
     assert not any("보다 높음" in t for t, _ in rf.block_lines(fr))
 
 
-def test_reading_point_has_no_praise_and_states_limits():
-    """이 테스트가 무엇을 망가뜨리면 실패하는가: 읽을 포인트에 칭찬·추천·점수가 들어가거나, 관심축·확인 한계를 빼면 실패한다."""
-    paper = {"_score": {"core_hits": ["defect detection"]}, "_frontier": _fr(ext={"status": "done", "competitors": [_verified(73.4)]})}
-    point = rf.reading_point(paper)
-    assert point.startswith("`defect detection` 관심축과 직접 연관.") and "직접 우열 비교는 어려움" in point
-    for banned in ("추천", "주목", "뛰어", "우수", "훌륭", "점"):
-        assert banned not in point.replace("관심축", "")
-    assert "본문을 확보하지 못해" in rf.reading_point({"_score": {"core_hits": []}, "deep_status": "abstract_only"})
+def test_reading_point_only_when_there_is_a_real_reason():
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 고른 이유에 관심 키워드(칩과 겹침)·확인 상태(조건 차이·외부 비교 미완료·본문 미확보)를 다시 쓰거나
+    (2026-11-19 사용자: "타당한 이유가 있을 때만"), 기존 관측보다 앞선 결과를 조건 미확인 표시 없이 말하거나, 칭찬·추천어가 들어가면 실패한다."""
+    keyword = {"_score": {"core_hits": ["defect detection"]}}
+    assert rf.reading_point(keyword) == ""
+    assert rf.reading_point({**keyword, "_frontier": _fr(ext={"status": "done", "competitors": [_verified(73.4)]})}) == ""
+    assert rf.reading_point({**keyword, "_frontier": _fr(ext={"status": "incomplete"})}) == ""
+    assert rf.reading_point({**keyword, "_frontier": _fr()}) == ""
+    assert rf.reading_point({**keyword, "deep_status": "abstract_only"}) == ""
+    above = rf.reading_point({**keyword, "_frontier": _fr(cmp_status="above_observed", best={"value": 80.0})})
+    assert above.endswith("지금까지 모은 같은 벤치마크·지표 값보다 높음(평가 조건 미확인).") and "defect detection" not in above
+    for banned in ("추천", "주목", "뛰어", "우수", "훌륭", "점수"):
+        assert banned not in above
 
 
 def test_analyze_batches_five_and_calls_once_per_profile_day(tmp_path):
@@ -255,7 +260,8 @@ def test_analyze_never_raises_and_mail_still_renders(tmp_path):
                "_score": {"core_hits": ["defect detection"]}}]
     rf.analyze(tmp_path / "missing.db", papers, tables_of=broken, run_external=lambda t: 1 / 0, signals_of=lambda a: 1 / 0, now=NOW)
     html = digest._paper_entry_html(1, papers[0])
-    assert "고른 이유" in html and "defect detection" in html
+    assert "defect detection" in html                     # 키워드는 칩으로 남는다
+    assert "고른 이유" not in html                          # 성능 근거가 없으면 고른 이유 줄을 싣지 않는다(2026-11-19)
 
 
 def test_agent_is_called_once_per_day_even_without_the_db_table(tmp_path, monkeypatch):
@@ -515,3 +521,16 @@ def test_arxiv_version_is_kept_and_lookup_budget_stops_fetching(tmp_path, monkey
     rf.analyze(db, [{"arxiv_id": f"2609.1000{i}", "title": "P"} for i in range(3)], run_external=lambda t: {},
                signals_of=lambda a: {}, now=NOW, clock=clock)
     assert len(fetched) <= 1
+
+
+def test_reading_point_says_nothing_when_scales_may_differ():
+    """명시 % 인데 1 이하인 값(0.8%)이나 비율(0.7)과 백분율(80)처럼 척도가 다를 수 있는 두 값으로 "높음" 을 말하면 실패한다
+    (Codex 검토 2026-11-19 재현: 관측 비교가 0.8% 를 80 으로 읽어 70% 보다 높다고 했다). 같은 척도면 말하고, 낮을수록 좋은 지표는 "낮음" 이다."""
+    def point(value, text, best, direction="higher"):
+        fr = _fr(cmp_status="above_observed", best={"value": best})
+        fr["main"][0].update(value=value, text=text, direction=direction)
+        return rf.reading_point({"_frontier": fr})
+    assert point(0.8, "0.8%", 70.0) == ""
+    assert point(80.0, "80.0", 0.7) == ""
+    assert point(0.85, "0.85", 0.80).endswith("값보다 높음(평가 조건 미확인).")
+    assert point(12.0, "12.0", 15.0, direction="lower").endswith("값보다 낮음(평가 조건 미확인).")

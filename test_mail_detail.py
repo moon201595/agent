@@ -5,7 +5,7 @@ import digest
 import mail_document
 import mail_layout
 import saved_digest
-from test_mail_layout import SAVED
+from test_mail_layout import SAVED, evidence_footers
 
 
 class Regions(HTMLParser):
@@ -68,14 +68,19 @@ class Regions(HTMLParser):
 
 
 def test_warning_before_analysis_keeps_last_paper_closed_and_body_inside_toggle():
-    """앞 경고가 상세 토글을 없애거나 본문을 밖으로 밀거나 경고/반응을 안으로 감추면 실패한다."""
+    """앞 경고가 상세 토글을 없애거나 본문을 밖으로 밀거나 경고나 반응을 안으로 감추면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 수치를 지우거나 본문에 태그를 남기거나 근거 푸터를 잃어도 실패한다.
+    """
     text = SAVED.replace('   핵심 키워드:', '   [⚠ 본문에 모델 대상 지시로 보이는 패턴 — 확인 필요]\n   핵심 키워드:')
     html = saved_digest.render_html(text, '팀', [{'title': 'One & Paper', 'link': 'https://arxiv.org/abs/2609.00001',
                                                '_feedback_links': {'more': 'https://example.com/original-token'}}])
     parsed = Regions(html)
     assert parsed.toggles == 1 and parsed.open_toggles == 0
     assert '저장 분석 <unsafe> & 42' in ''.join(parsed.inside)
-    assert '정확도 76.3%, 비교 3.7% [S0012]' in ''.join(parsed.inside)
+    assert '정확도 76.3%, 비교 3.7%' in ''.join(parsed.inside)
+    assert '[S0012]' not in ''.join(parsed.inside + parsed.outside)
+    assert evidence_footers(html) == ['근거 · S0012']
     assert '저장 분석 <unsafe> & 42' not in ''.join(parsed.outside)
     assert '[⚠ 본문에 모델 대상 지시로 보이는 패턴 — 확인 필요]' in ''.join(parsed.outside)
     assert '[원문 분석 완료] [재현 실패]' in ''.join(parsed.outside)
@@ -83,7 +88,10 @@ def test_warning_before_analysis_keeps_last_paper_closed_and_body_inside_toggle(
 
 
 def test_all_five_saved_cards_keep_their_own_closed_analysis_even_with_last_warning():
-    """5편 중 경고가 있는 마지막 편만 토글이 없거나 분석이 다른 카드로 넘어가면 실패한다."""
+    """5편 중 경고가 있는 마지막 편만 토글이 없거나 분석이 다른 카드로 넘어가면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 각 카드 본문에 태그가 나오거나 다른 카드의 근거 번호가 푸터에 나오면 실패한다.
+    """
     text = '연구 동향 브리핑 · 2026-10-02\n■ 오늘의 핵심 논문 5편 (전체 후보 8건 중)\n'
     text += '\n'.join(f'{i}. Paper {i}\n' + ('   [⚠ 입력 경고]\n' if i == 5 else '')
                       + f'   요지 {i}\n   무엇을·어떻게 :\n   - 분석 대상 {i} [S000{i}]\n   [원문 분석 완료]'
@@ -93,7 +101,9 @@ def test_all_five_saved_cards_keep_their_own_closed_analysis_even_with_last_warn
     assert parsed.toggles == 5 and parsed.open_toggles == 0 and len(parsed.cards) == 5
     assert [card['toggles'] for card in parsed.cards] == [1, 1, 1, 1, 1]
     assert [''.join(card['body']).strip() for card in parsed.cards] == [
-        f'＋ 상세 분석 펼쳐보기연구 개요- 분석 대상 {i} [S000{i}]근거 · S000{i}' for i in range(1, 6)]
+        f'＋ 상세 분석 펼쳐보기연구 개요- 분석 대상 {i}근거 · S000{i}' for i in range(1, 6)]
+    assert '[S' not in ''.join(parsed.inside + parsed.outside)
+    assert evidence_footers(html) == [f'근거 · S000{i}' for i in range(1, 6)]
     assert '분석 대상 5' not in ''.join(parsed.outside)
 
 
@@ -115,22 +125,30 @@ def assert_document(html):
     for section in parsed.section_bodies:
         assert 'font-size:14px' in section['style'] and 'line-height:1.8' in section['style']
     text = ''.join(parsed.outside + parsed.inside)
-    for phrase in ['목적 <unsafe> [S0011]', '모델 : Qwen 2B', '학습 : SFT → RL', '비교 조건 : L4, L5',
-                   '성공 76.3% / 기준 3.7% [S0018]', '단일 시행 [S0020]', '일반화 미확인']:
+    for phrase in ['목적 <unsafe>', '모델 : Qwen 2B', '학습 : SFT → RL', '비교 조건 : L4, L5',
+                   '성공 76.3% / 기준 3.7%', '단일 시행', '일반화 미확인']:
         assert phrase in text
+    assert '[S' not in text
+    assert evidence_footers(html) == ['근거 · S0011 · S0018 · S0020']
     assert '<unsafe>' not in html and '&lt;unsafe&gt;' in html
     assert 'font-size:14px' in html and 'line-height:1.8' in html
 
 
 def test_saved_analysis_groups_only_known_headings_as_document_sections():
-    """저장 절을 카드로 쪼개거나 하위 모델/학습 콜론을 상위 절로 오인하거나 한계·미지 메모를 누락하면 실패한다."""
+    """저장 절을 쪼개거나 하위 모델·학습을 상위 절로 오인하거나 한계·미지 메모를 누락하면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 태그가 남거나 푸터에서 근거가 빠져도 실패한다.
+    """
     html = mail_document.from_lines(DETAIL_LINES, saved_digest._line)
     assert_document(html)
     assert '알 수 없는 메모 : 그대로 보존' in ''.join(Regions(html).outside)
 
 
 def test_generated_analysis_uses_same_document_sections_and_keeps_all_source_values(monkeypatch):
-    """새 메일 경로만 옛 촘촘한 분석/구분 없는 한계로 남거나 수치·문장 번호를 바꾸면 실패한다."""
+    """새 메일의 절·목록 스타일이 달라지거나 원래 수치가 바뀌면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 태그가 남거나 푸터의 근거 번호가 바뀌어도 실패한다.
+    """
     sections = {'overview': ['목적 <unsafe> [S0011]'], 'method': ['모델 : Qwen 2B', '학습 : SFT → RL'],
                 'setup': ['비교 조건 : L4, L5'], 'results': ['성공 76.3% / 기준 3.7% [S0018]'],
                 'author_limits': '단일 시행 [S0020]', 'limits': '일반화 미확인'}

@@ -7,7 +7,7 @@ import digest
 import mail_document
 import saved_digest
 from test_mail_detail import DETAIL_LINES, HEADINGS, Regions
-from test_mail_layout import SAVED
+from test_mail_layout import SAVED, evidence_footers
 
 
 class Elements(HTMLParser):
@@ -70,7 +70,10 @@ def test_both_mail_paths_use_bounded_gray_background_and_white_stat_cards(saved,
 
 @pytest.mark.parametrize('saved', [False, True])
 def test_analysis_uses_tinted_labels_and_white_body_without_changing_evidence(saved, monkeypatch):
-    """항목명/본문의 같은 절 관계·색·원 수치/S번호·하위 모델/학습을 깨면 실패한다."""
+    """항목명과 본문을 다른 행에 두거나 칸의 색·정렬·수치·하위 모델·학습을 바꾸면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 본문에 태그가 남거나 푸터에서 근거 번호가 빠져도 실패한다.
+    """
     if saved:
         html = mail_document.from_lines(DETAIL_LINES, saved_digest._line)
     else:
@@ -93,8 +96,10 @@ def test_analysis_uses_tinted_labels_and_white_body_without_changing_evidence(sa
     regions = Regions(html)
     assert regions.section_titles == HEADINGS
     text = ''.join(regions.outside)
-    for phrase in ['모델 : Qwen 2B', '학습 : SFT → RL', '성공 76.3% / 기준 3.7% [S0018]', '단일 시행 [S0020]']:
+    for phrase in ['모델 : Qwen 2B', '학습 : SFT → RL', '성공 76.3% / 기준 3.7%', '단일 시행']:
         assert phrase in text
+    assert '[S' not in text
+    assert evidence_footers(html) == ['근거 · S0011 · S0018 · S0020']
     assert '<unsafe>' not in html and '&lt;unsafe&gt;' in html
     if saved:
         assert '알 수 없는 메모 : 그대로 보존' in text

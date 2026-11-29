@@ -49,6 +49,7 @@ HTTP_TIMEOUT_S = 20
 HTTP_BUDGET = 120                # 한 실행의 외부 요청 상한(검색·README·PyPI·arXiv·HF 모두)
 RUN_DEADLINE_S = 25 * 60
 CLI_TIMEOUT_S = 300
+PENDING_PER_RUN = 2              # 보류 사실 대조는 실행마다 이만큼만 — 나머지 예산은 검색·선정(보충 포함)에 남긴다
 MIN_QUOTE = 15
 MIN_EVIDENCE = 2
 KOREAN_MIN_RATIO = 0.3           # 소개문 문장의 한글 비율 하한 — 자료 이름·인용 영어는 남아도 문장은 한국어여야 한다
@@ -437,11 +438,17 @@ def save_state(base: Path, state: dict) -> None:
 
 
 def choose_tasks(tasks: list[Task], profile_id: str, state: dict, limit: int = MAX_TASKS_PER_PROFILE) -> list[Task]:
-    """가장 오래 안 모은 과업부터, 같으면 사용자가 "높음"으로 둔 과업(지금 핵심 과업 — RB-05·06)부터, 그다음 목록 순서."""
+    """가장 오래 안 모은(또는 안 시도한) 과업부터, 같으면 사용자가 "높음"으로 둔 과업(지금 핵심 과업 — RB-05·06)부터, 그다음 목록 순서.
+    시도일(last_tried)도 본다 — 검색·선정이 실패한 과업은 모은 날이 안 바뀌어 매일 맨 앞에 서고 뒤 과업을 굶겼다(Codex 검토 2026-11-19)."""
     last = state.get("last_collected") or {}
+    tried = state.get("last_tried") or {}
     own = [t for t in tasks if t.profile_id == profile_id]
     order = {id(t): i for i, t in enumerate(own)}
-    own.sort(key=lambda t: (last.get(f"{profile_id}:{t.task_id}", ""), t.priority != "high", order[id(t)]))
+
+    def stamp(t: Task) -> str:
+        key = f"{profile_id}:{t.task_id}"
+        return max(last.get(key, ""), tried.get(key, ""))
+    own.sort(key=lambda t: (stamp(t), t.priority != "high", order[id(t)]))
     return own[:limit]
 
 
@@ -853,34 +860,49 @@ def _run_locked(base: Path, config: dict, summary: dict, *, today: date, fetcher
     runner = runner or HeadlessRunner()
     # 사실 대조를 못 끝낸 보류 항목은 주간 가드보다 **먼저** 다시 본다 — 그 주 수집이 "끝남"으로 기록돼도 다음 근무일 아침에
     # 검토가 이어진다. 가드 뒤에 두면 다음 주까지 갇혔다(Codex 검토 2026-11-02). 보류가 없으면 모델을 부르지 않는다.
-    pending = [i for i in research_assets.load_items(base) if i.get("status") == "pending_review"]
+    # 한 번에 PENDING_PER_RUN 건만 — 보류가 쌓여 대조가 매번 시간 초과하면 재고 0 프로필의 보충 검색이 예산을 한 번도 못 받았다(Codex 검토 2026-11-19 재현).
+    pending = sorted((i for i in research_assets.load_items(base) if i.get("status") == "pending_review"),
+                     key=lambda i: (str(i.get("checked_at") or ""), str(i.get("item_id"))))[:PENDING_PER_RUN]
     if pending:
         reviewed = review_items(pending, runner, budget)
         errors = research_assets.upsert_items(reviewed, base)
         if errors:
             print(f"  [참고 자료] 보류 항목 저장 거부 {len(errors)}건")
-    if state.get("done_week") == summary["week"] and not force:
+    audience = str(config.get("audience") or "operator")
+    profiles = list(config.get("profiles") or [])
+    # 주 1회 수집만으로는 화·목 두 번(메일당 최대 max_items)을 못 채운 주가 있었다 — 과업 둘 중 하나가 거절되면 한 주 공급이 1건이고,
+    # 11/19 에이전트 메일은 재고 0 으로 절이 통째로 빠졌다(사용자: "안 올 때마다 이럴 순 없다"). 그 주 수집이 끝났어도 다음 메일 한 번 치
+    # (max_items)보다 재고가 적은 프로필은 매 근무일 아침(발송 뒤) 보충한다. 넉넉한 프로필은 건드리지 않는다 — 쌓이기만 하는 것을 막는다.
+    low = int(config.get("max_items") or 1)
+    short = [p for p in profiles if ready_unsent_count(base, p, audience) < low]
+    topup = state.get("done_week") == summary["week"] and not force
+    if topup and not short:
         summary["status"] = "already_done"
         print(f"  [참고 자료] {summary['week']} 수집은 이미 끝남")
         return summary
+    if topup:
+        print(f"  [참고 자료] {summary['week']} 수집은 끝났지만 재고가 {low}건 미만인 프로필 보충: {', '.join(short)}")
+        profiles = short
+    summary["topup"] = topup
     fetcher = fetcher or NetFetcher(budget)
     tasks = load_tasks(base)
     # 과업 목록이 없거나 깨졌으면 그 주를 끝난 것으로 적지 않는다 — 파일을 고치면 다음 근무일에 바로 돈다.
     failed = tasks is None
-    audience = str(config.get("audience") or "operator")
-    for profile_id in config.get("profiles") or []:
+    for profile_id in profiles:
         row: dict[str, Any] = {"tasks": [], "added": 0, "rejected": []}
         summary["profiles"][profile_id] = row
         if ready_unsent_count(base, profile_id, audience) >= READY_ENOUGH:
             row["skipped"] = "아직 안 보낸 자료가 충분함"
             continue
-        known = known_item_ids(base)
+        # Python 검증에서 거절한 후보는 저장소에 안 남아 다음 보충 때 같은 후보를 다시 검색·선정했다(Codex 검토 2026-11-19) — 상태에 기억한다.
+        known = known_item_ids(base) | set(state.get("python_rejected") or [])
         for task in choose_tasks(tasks or [], profile_id, state):
             if _out_of_time(budget):
                 print(f"  [참고 자료] {profile_id} {task.task_id} 시간 부족 — 남은 과업은 다음 근무일에")
                 failed = True
                 break
             row["tasks"].append(task.task_id)
+            state.setdefault("last_tried", {})[f"{profile_id}:{task.task_id}"] = today.isoformat()
             try:
                 candidates = gather_candidates(task, fetcher, known)
             except CollectError as error:
@@ -914,6 +936,9 @@ def _run_locked(base: Path, config: dict, summary: dict, *, today: date, fetcher
                 body, reason = check_pick(pick, cand)
                 if body is None:
                     row["rejected"].append(f"{task.task_id} {cand['cid']}: {reason}")
+                    state.setdefault("python_rejected", [])
+                    if cand["cid"] not in state["python_rejected"]:
+                        state["python_rejected"].append(cand["cid"])
                     continue
                 item = build_item(task, cand, body, today)
                 if research_assets.validate_item(item):

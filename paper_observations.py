@@ -156,8 +156,8 @@ def difference_sentence(main: dict, other: dict, where: str, *, same_column: boo
     else:
         while round(abs(diff), places) == 0 and places < 12:   # 표시 자릿수 때문에 차이가 사라지면 늘린다 — 다른 값을 같다고 하지 않는다
             places += 1
-        better = diff > 0 if direction == "higher" else diff < 0
-        verdict = f"{abs(diff):.{places}f} {'높다' if diff > 0 else '낮다'}({'더 좋음' if better else '더 나쁨'})"
+        # "(더 좋음)·(더 나쁨)" 은 뺐다 — "높다·낮다" 만으로 읽는 사람이 판단한다(2026-11-19 사용자). 낮을수록 좋은 지표는 아래 방향 문장이 밝힌다.
+        verdict = f"{abs(diff):.{places}f} {'높다' if diff > 0 else '낮다'}"
     show = latex_display
     # 백분율이 표에서 확인된 값(`unit`)이면 값에 %, 차이에 %p — 같은 열이라 단위가 같다. 외부 값은 단위를 붙이지 않는다(원 글 그대로).
     pct = same_column and main.get("unit") == "%" and other.get("unit") == "%"     # 두 값 모두 표에서 % 가 확인될 때만(Codex 검토 P2)
@@ -395,7 +395,8 @@ def sections(paper: dict, today: date | None = None) -> list[tuple[str, list[tup
 
 def readable_kind(kind: str) -> str:
     """옛 평문 행의 종류를 먼저 파싱한 뒤 읽기 쉬운 이름으로 표시한다."""
-    return {"같은 표": "저자가 같은 표에서 비교한 방법", "다른 구획 참고": "같은 표의 다른 실험 묶음(참고)"}.get(kind, kind)
+    # "저자가 같은 표에서 비교한 방법" 은 뜻이 안 읽혔다(2026-11-19 사용자: "더 쉽고 간결하게").
+    return {"같은 표": "비교 방법", "다른 구획 참고": "비교 방법(다른 실험 조건)"}.get(kind, kind)
 
 
 def readable_conditions(note: str) -> str:

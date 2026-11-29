@@ -58,12 +58,12 @@ def _main(**kw):
 
 def test_card_says_how_this_paper_compares_to_the_best_baseline_in_the_same_block():
     """이 테스트가 무엇을 망가뜨리면 실패하는가: 같은 표·같은 구획의 가장 좋은 비교 방법 대비 차이와 지표 방향을 한 문장으로 말하지 않거나,
-    낮을수록 좋은 지표에서 "더 좋음/더 나쁨" 을 뒤집거나, 방향을 모르는데 대소를 말하거나, 소수 자릿수를 원 표와 다르게 쓰면 실패한다."""
+    낮을수록 좋은 지표에서 방향 문장("지표는 낮을수록 좋음")을 빼거나, "·" 을 다시 붙이거나(2026-11-19 사용자가 뺌), 방향을 모르는데 대소를 말하거나, 소수 자릿수를 원 표와 다르게 쓰면 실패한다."""
     heading, rows = po.sections({"_frontier": {"main": [_main()], "external": {"status": "done", "competitors": []}}})[0]
     assert heading == "성능 비교 · SWE-Bench · Success rate"
     texts = [t for t, _ in rows]
     # 결론 한 줄이 표 위에(2026-10-15 사용자: 표를 먼저 보면 무엇과 무엇을 견주는지 모른다).
-    assert texts[0] == "요약: 표 1 Backbone-X 구획에서 Ours-Method 71.0은(는) Base-2 70.0보다 1.0 높다(더 좋음)."
+    assert texts[0] == "요약: 표 1 Backbone-X 구획에서 Ours-Method 71.0은(는) Base-2 70.0보다 1.0 높다."
     assert texts[1:4] == ["이 논문 · Ours-Method · 71.0 · 표 1 Backbone-X 구획", "같은 표 · Base-2 · 70.0", "같은 표 · Base-1 · 62.0"]
     # 웹 검색이 후보를 하나도 내지 않았으면 "찾지 못했다" — "찾았지만 확인 못 함" 과 가른다(2026-10-14 WARP-VLA).
     assert "→ 저자가 비교하지 않은 같은 벤치마크·지표의 다른 결과를 웹 검색에서 찾지 못했다." in texts
@@ -72,7 +72,8 @@ def test_card_says_how_this_paper_compares_to_the_best_baseline_in_the_same_bloc
     lower = _main(direction="lower", text="0.85", value=0.85, baselines=[{"model": "B", "text": "0.80", "value": 0.80}])
     same = lambda m, o: po.difference_sentence(m, o, "표 1에서", same_column=True)
     other = lambda m, o: po.difference_sentence(m, o, "외부와", same_column=False)
-    assert "0.05 높다(더 나쁨)" in same(lower, lower["baselines"][0])
+    lowered = same(lower, lower["baselines"][0])
+    assert "0.05 높다." in lowered and "낮을수록" in lowered and "더 나쁨" not in lowered
     assert same(_main(direction=None), {"model": "B", "text": "70.0", "value": 70.0}) == ""
     assert "같다" in same(_main(), {"model": "B", "text": "71.0", "value": 71.0})
     assert other(_main(metric="RMSE", text="0.8", value=0.8), {"model": "B", "text": "80", "value": 80.0}) == ""
@@ -88,7 +89,7 @@ def test_card_shows_latex_table_cells_as_readable_symbols_but_keeps_values():
     assert heading == "성능 비교 · τ²-Telecom · Success rate"
     # 증감 확인 표시(gain)가 없는 꼬리 "+4.5" 는 원 글 그대로다 — 괄호·설명은 산수로 확인된 칸만(test_card_plus_rows).
     assert texts[1:3] == ["이 논문 · Ours-Method · 84.8 +4.5 · 표 1 Claude Opus 5 ↔ GPT-5.6-sol 구획", "같은 표 · Avg. of Single · 80.3 ± 1.1"]
-    assert "요약: 표 1 Claude Opus 5 ↔ GPT-5.6-sol 구획에서 Ours-Method 84.8 +4.5은(는) Avg. of Single 80.3 ± 1.1보다 4.5 높다(더 좋음)." in texts
+    assert "요약: 표 1 Claude Opus 5 ↔ GPT-5.6-sol 구획에서 Ours-Method 84.8 +4.5은(는) Avg. of Single 80.3 ± 1.1보다 4.5 높다." in texts
     assert not any("\\" in t for t in [heading, *texts])
     assert po.latex_display("a\\top b \\mathrm{X}") == "a\\top b X"                     # 모르는 명령(\\top)은 남기고 글자 묶음만 푼다
     # 2026-10-15 TSRL 카드: 띄어쓰기가 사라진 "SFT\\toDAPO", 글자 아래첨자 "TSRL {}_{\\text{DAPO}}" 가 그대로 찍혔다.
@@ -135,7 +136,7 @@ def test_review_cases_never_produce_a_wrong_or_overstated_comparison():
     명시 % 값을 ×100 해 우열을 뒤집는 것(P1), ".85" 의 자릿수를 0으로 읽어 다른 값을 "같다" 고 하는 것, 지수 표기에 자릿수 문장을 쓰는 것(P2),
     방법 이름의 " · " 가 값 칸으로 밀리는 것(P2), 평가 조건 일부만 대조된 외부 값에 "4가지 대조함"·차이 문장을 쓰는 것(P2)."""
     pct = _main(text="0.8%", value=0.8, metric="Success rate")
-    assert "0.4 낮다(더 나쁨)" in po.difference_sentence(pct, {"model": "B", "text": "1.2%", "value": 1.2}, "표 1에서", same_column=True)
+    assert "0.4 낮다" in po.difference_sentence(pct, {"model": "B", "text": "1.2%", "value": 1.2}, "표 1에서", same_column=True)
     assert po.difference_sentence(pct, {"model": "B", "text": "80.0", "value": 80.0}, "외부와", same_column=False) == ""
     assert "0.05 높다" in po.difference_sentence(_main(text=".85", value=0.85), {"model": "B", "text": ".80", "value": 0.80}, "x", same_column=True)
     assert "0.001 높다" in po.difference_sentence(_main(text="71.001", value=71.001), {"model": "B", "text": "71.0", "value": 71.0}, "x", same_column=True)
@@ -155,7 +156,7 @@ def test_review_cases_never_produce_a_wrong_or_overstated_comparison():
     assert not po.conditions_verified(one) and "4가지 대조함" not in str(po.sections({"_frontier": {"main": [_main()], "external": {"competitors": [one]}}}))
     full = {**partial, "matched_conditions": ["dataset_version", "split", "protocol", "training_setting"], "unverified_differences": 0}
     text = str(po.sections({"_frontier": {"main": [_main()], "external": {"status": "done", "competitors": [full]}}}))
-    assert "4가지 대조함" in text and "Newer 74.0보다 3.0 낮다(더 나쁨)" in text
+    assert "4가지 대조함" in text and "Newer 74.0보다 3.0 낮다" in text
     point = rf.reading_point({"_frontier": {"main": [{**_main(), "compare": {"status": "first"}}], "external": {"competitors": [full]}}})
     assert "평가 조건 4가지를 출처 인용으로 대조한 외부 결과" in point and "일부 조건" not in point
 

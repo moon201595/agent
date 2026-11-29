@@ -9,6 +9,10 @@ INFO_BG = "#EDF5FA"
 CANVAS_BG = "#EEF2F5"
 
 _LABEL_NAMES = {
+    # 저장 요약의 질문형 항목명 — "입력과 출력이 각각 무엇인가" 를 왜 쓰냐(2026-11-19 사용자). 새 요약은 프롬프트가 `입력`·`출력` 두 줄로 쓴다.
+    "입력과 출력이 각각 무엇인가": "입력·출력",
+    "입력과 출력이 무엇인가": "입력·출력",
+    "학습 목적함수 (여러 개면 각각이 무엇을 학습시키는가)": "학습 목적함수",
     "무엇을 하려 했는가": "연구 목적",
     "무엇을 하려고 했는가": "연구 목적",
     "무엇을 하려 했다는가": "연구 목적",
@@ -40,9 +44,42 @@ def heading_name(heading: str) -> str:
     return _LABEL_NAMES.get(heading, heading)
 
 
+# 문장 근거 번호([S0110])와 확인 등급(★★★)은 ⑤ 검증이 저장 요약에서 쓰는 표지다 — 메일 본문에서는 읽기를 방해해 지운다(2026-11-19 사용자).
+# 저장 요약은 그대로 두고 표시만 바꾼다. 어디서 확인했는지는 "본문 5.1절" 같은 위치 글과 카드 맨 아래 작은 "근거 · S…" 목록이 남긴다.
+# ★ 뒤에 숫자가 오면 GitHub 별 수(★1.3k)라 지우지 않는다.
+_TAG_RUN_RE = re.compile(r"(?:[ \t]*,?[ \t]*\[S\d{3,5}(?:\s*[,~–-]\s*S?\d{3,5})*\])+")
+_GRADE_RE = re.compile(r"[ \t]*[★☆]{1,3}(?![\d,.]*\d)")
+
+
+_KEEP_RE = re.compile(r"`[^`]*`|(?:https?://|www\.)\S+")   # 코드·링크 속 대괄호는 근거 표지가 아니다(Codex 검토 2026-11-19)
+
+
+def _strip_marks(part: str) -> str:
+    out, tags = _TAG_RUN_RE.subn("", part)
+    out, grades = _GRADE_RE.subn("", out)
+    if not (tags or grades):
+        return part
+    out = re.sub(r"[ \t]+([.,;)])", r"\1", out)          # 지운 자리 앞에 남은 공백
+    return re.sub(r"\(\s*\)", "", out)
+
+
+def reader_text(line: str) -> str:
+    """요약 줄의 근거 번호·확인 등급만 지운다. 코드·링크 조각은 그대로 둔다. 제목·링크 줄에는 부르지 않는다."""
+    pieces, last = [], 0
+    for match in _KEEP_RE.finditer(line):
+        pieces += [_strip_marks(line[last:match.start()]), match.group(0)]
+        last = match.end()
+    return "".join(pieces + [_strip_marks(line[last:])])
+
+
 def nominal_line(line: str) -> str:
-    """줄 앞의 알려진 항목명만 바꾼다. 문장 안의 표현·미지 라벨·콜론 뒤 근거를 고치지 않는다."""
+    """줄 앞의 알려진 항목명만 바꾼다. 문장 안의 표현·미지 라벨·콜론 뒤 근거를 고치지 않는다(운영 화면도 쓴다 — 거기선 근거 번호를 본다)."""
     return _LABEL_RE.sub(lambda match: match[1] + heading_name(match[2]) + match[3], line, count=1)
+
+
+def mail_line(line: str) -> str:
+    """메일에 싣는 줄 — 항목명을 바꾸고 문장 근거 번호·확인 등급을 지운다."""
+    return reader_text(nominal_line(line))
 
 
 def evidence_footer(text: str) -> str:

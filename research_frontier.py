@@ -521,34 +521,36 @@ def block_lines(fr: dict) -> list[tuple[str, str]]:
     return lines
 
 
+def _same_scale(main: dict, best: dict) -> bool:
+    """두 값이 같은 척도(0~1 비율 대 0~100 백분율)로 보일 때만 대소를 말한다. 관측 비교는 1 이하 값을 비율로 보고 ×100 해서,
+    "0.8%" 를 80 으로 읽어 70% 보다 높다고 했다(Codex 검토 2026-11-19 재현) — 척도를 모르면 고른 이유를 쓰지 않는다."""
+    a, b = main.get("value"), best.get("value")
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in (a, b)):
+        return False
+    if "%" in str(main.get("text") or "") and abs(a) <= 1:
+        return False                    # 명시 % 인데 1 이하 — 비율로 바뀌어 비교됐을 수 있다
+    return (abs(a) <= 1) == (abs(b) <= 1)
+
+
 def reading_point(paper: dict) -> str:
-    """`읽을 포인트` — 관심축 연관 + 확인 범위만. 칭찬·추천·점수 금지(사용자 결정 2026-09-30). Python 템플릿이라 LLM 이 쓰지 않는다.
+    """`고른 이유` — 성능 근거가 실제로 있을 때만 쓴다. 칭찬·추천·점수 금지(사용자 결정 2026-09-30). Python 템플릿이라 LLM 이 쓰지 않는다.
+    2026-11-19 사용자: "고른 이유는 타당한 이유가 있을 때만 — 관심 키워드에 해당 같은 건 쓰지 말라". 키워드는 바로 아래 칩이 이미 말하고,
+    "외부 비교는 마치지 못함"·"본문을 확보하지 못함" 같은 확인 상태는 고른 이유가 아니라 성능 비교 상자·상세 분석의 몫이다. 그래서 남는 것은
+    ① 평가 조건을 출처로 대조한 외부 결과가 있다 ② 외부 확인 전이지만 우리가 모아 둔 같은 벤치마크·지표 값보다 앞선다(조건 미확인을 밝힌다) 둘뿐이다.
     이 문장은 반응 가중치 학습 입력이 아니다 — `feedback_weights` 는 사용자 클릭만 읽는다."""
-    kws = ((paper.get("_score") or {}).get("core_hits") or [])
-    parts: list[str] = []
-    if kws:
-        parts.append(f"`{kws[0]}` 관심축과 직접 연관.")
     import paper_observations
     fr = paper.get("_frontier") or {}
     main = (fr.get("main") or [None])[0]
-    if main:
-        head = paper_observations.latex_display(f"{main['benchmark']}에서 {main['metric']} ") + f"{paper_observations.row_value(main)}를 보고"
-        verified = _verified(fr)
-        if verified and not all(_same(c) for c in verified):
-            parts.append(head + "했으나, 확인한 외부 경쟁 결과와 평가 조건이 달라 직접 우열 비교는 어려움.")
-        elif verified and any(paper_observations.conditions_verified(c) for c in verified):
-            # 카드 비교 상자와 같은 판정(Codex 검토 P2: 카드는 "조건이 같다" 고, 읽을 포인트는 "일부만 기록" 이라고 달리 말했다).
-            parts.append(head + "했고, 평가 조건 4가지를 출처 인용으로 대조한 외부 결과가 있음.")
-        elif verified:
-            parts.append(head + "했고, 외부 논문 표와 일부 조건 대조 기록이 있음. 전체 평가 조건의 일치는 별도 확인이 필요함.")
-        elif main["compare"]["status"] == "above_observed":
-            parts.append(head + "했고, 외부 검증 대상으로 선택됨.")
-        elif (fr.get("external") or {}).get("status") == "incomplete":
-            parts.append(head + "함. 외부 비교는 이번에 마치지 못함.")
-        else:
-            parts.append(head + "함.")
-    elif fr.get("sentences"):
-        parts.append("논문 내 성능 결과를 문장으로 보고하나, 표 구조를 확인하지 못해 논문 간 수치 비교는 하지 않음.")
-    elif paper.get("deep_status") in ("abstract_only", "fetch_failed"):
-        parts.append("본문을 확보하지 못해 결과 수치는 확인하지 않음.")
-    return " ".join(parts)
+    if not main:
+        return ""
+    head = paper_observations.latex_display(f"{main['benchmark']}에서 {main['metric']} ") + f"{paper_observations.row_value(main)}를 보고"
+    verified = _verified(fr)
+    if verified:
+        # 카드 비교 상자와 같은 판정(Codex 검토 P2: 카드는 "조건이 같다" 고, 읽을 포인트는 "일부만 기록" 이라고 달리 말했다).
+        if all(_same(c) for c in verified) and any(paper_observations.conditions_verified(c) for c in verified):
+            return head + "했고, 평가 조건 4가지를 출처 인용으로 대조한 외부 결과가 있음."
+        return ""          # 조건이 다르거나 일부만 대조됨 — 이유가 아니라 주의 사항이고, 비교 상자가 이미 말한다
+    if main["compare"]["status"] == "above_observed" and _same_scale(main, (main["compare"].get("best") or {})):
+        word = "낮음" if main.get("direction") == "lower" else "높음"
+        return head + f"했고, 지금까지 모은 같은 벤치마크·지표 값보다 {word}(평가 조건 미확인)."
+    return ""

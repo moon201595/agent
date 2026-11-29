@@ -4,7 +4,8 @@ from copy import deepcopy
 import digest
 import saved_digest
 from test_mail_canvas import WEEKLY_SCAN
-from test_mail_layout import SAVED, VisibleText
+from test_mail_detail import Regions
+from test_mail_layout import SAVED, VisibleText, evidence_footers
 
 
 def realistic_result(monkeypatch) -> dict:
@@ -33,9 +34,15 @@ def realistic_result(monkeypatch) -> dict:
 
 
 def test_saved_cards_share_the_daily_frame_and_preserve_evidence(monkeypatch):
-    """카드 공용 틀·관측 상자·상세 표·두 흐름 칸을 빼거나 숫자·S번호·기존 토큰을 바꾸면 실패한다."""
+    """카드 공용 틀·관측 상자·상세 표·두 흐름 칸·원 수치·기존 토큰을 잃으면 실패한다.
+
+    2026-11-19 사용자 요청에 따라 새 평문이나 두 HTML의 상세 분석에 태그가 남아도 실패한다.
+    새 HTML의 근거 푸터에서 원래 번호를 잃어도 실패한다.
+    """
     scan = realistic_result(monkeypatch)
     plain = digest.generate_digest(scan, '팀')
+    # 요약 줄의 태그만 지운다 — 성능 관측 상자의 원문 인용 번호(정확도 76.3% [S0012])는 이번 요청 범위 밖이라 남는다.
+    assert '76.3%, 비교 3.7%' in plain and '76.3%, 비교 3.7% [S0012]' not in plain
     live = digest.generate_digest_html(scan, '팀')
     saved = saved_digest.render_html(plain, '팀', scan['papers'])
     for html in (live, saved):
@@ -44,17 +51,24 @@ def test_saved_cards_share_the_daily_frame_and_preserve_evidence(monkeypatch):
         assert html.count('class="ph-info"') == 5
         assert html.count('class="ph-document"') == 5
         assert 'border-radius:10px;padding:18px 20px 14px' in html
-        assert '76.3%' in html and '3.7%' in html and '[S0012]' in html
+        analysis = ''.join(Regions(html).inside)
+        assert '76.3%, 비교 3.7%' in analysis
+        assert '[S0012]' not in analysis
         for i in range(1, 6):
             assert f'href="https://example.com/old-token-{i}"' in html
         assert '그 밖에 작게 움직인 가중치' not in html
+    assert evidence_footers(live) == ['근거 · S0012'] * 4
     assert saved.index('성능 관측 · 논문 내 결과') < saved.index('<details')
     assert 'padding:12px 14px' in saved and 'padding:10px 14px 0' in saved
     assert '반영된 사용자 반응 15건' in saved
 
 
 def test_saved_render_uses_shared_card_renderer(monkeypatch):
-    """저장 렌더러가 독립 카드 틀로 돌아가면 공용 함수 호출과 반환값 검사가 실패한다."""
+    """저장 렌더러가 독립 카드 틀로 돌아가면 공용 함수 호출과 반환값 검사가 실패한다.
+
+    2026-11-19 사용자 요청에 따라 공용 렌더러에 넘기는 분석에서 수치가 빠지거나 태그가 남거나
+    푸터가 근거 번호를 잃어도 실패한다.
+    """
     calls = []
     def render(*args):
         calls.append(args)
@@ -62,7 +76,9 @@ def test_saved_render_uses_shared_card_renderer(monkeypatch):
     monkeypatch.setattr(digest, '_render_card_parts', render)
     html = saved_digest.render_html(SAVED, '팀', [{'title': 'One & Paper'}])
     assert len(calls) == 1 and 'SHARED_CARD' in html
-    assert '76.3%' in calls[0][7] and '[S0012]' in calls[0][7]
+    analysis = calls[0][7]
+    assert '76.3%' in analysis and '[S0012]' not in analysis
+    assert evidence_footers(analysis) == ['근거 · S0012']
 
 
 def test_saved_observation_does_not_swallow_gist_or_original_reaction_line():
