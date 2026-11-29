@@ -1,0 +1,1734 @@
+{
+ "source": "2024년 한국정보과학회 우수학술대회 (개편)목록 — https://www.hallym.ac.kr/bbs/hallym/151/221955/download.do (PDF 글자 추출, 2026-11-26) · PDF 줄바꿈으로 갈라진 낱말 10곳 수작업 복원",
+ "summary": "총 216개(최우수 S 73, 우수 A 143)",
+ "rows": [
+  {
+   "code": "2024-S-001",
+   "grade": "S",
+   "field": "AI/ML",
+   "abbr": "AAAI",
+   "name": "AAAI Conference on Artificial Intelligence",
+   "note": ""
+  },
+  {
+   "code": "2024-S-002",
+   "grade": "S",
+   "field": "AI/NLP",
+   "abbr": "ACL",
+   "name": "Annual Meeting of the Association for Computational Linguistics",
+   "note": ""
+  },
+  {
+   "code": "2024-S-003",
+   "grade": "S",
+   "field": "CS/SE",
+   "abbr": "ASE",
+   "name": "IEEE/ACM International Conference On Automated Software Engineering",
+   "note": ""
+  },
+  {
+   "code": "2024-S-004",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "ASPLOS",
+   "name": "Architectural Support for Programming Languages and Operating Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-S-005",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "CAV",
+   "name": "International Conference on Computer-Aided Verification",
+   "note": ""
+  },
+  {
+   "code": "2024-S-006",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "CCS",
+   "name": "ACM Conference on Computer and Communications Security",
+   "note": ""
+  },
+  {
+   "code": "2024-S-007",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "CHI",
+   "name": "ACM Conference on Human Factors in Computing Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-S-008",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "CIKM",
+   "name": "ACM Conference on Information and Knowledge Management",
+   "note": ""
+  },
+  {
+   "code": "2024-S-009",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "CONEXT",
+   "name": "ACM International Conference on Emerging Networking Experiments and Technologies",
+   "note": ""
+  },
+  {
+   "code": "2024-S-010",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "CRYPTO",
+   "name": "International Cryptology Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-S-011",
+   "grade": "S",
+   "field": "AI/CV",
+   "abbr": "CVPR",
+   "name": "IEEE/CVF Conference on Computer Vision and Pattern Recognition",
+   "note": "발표형태 통합"
+  },
+  {
+   "code": "2024-S-012",
+   "grade": "S",
+   "field": "CS/Arch",
+   "abbr": "DAC",
+   "name": "Design Automation Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-S-013",
+   "grade": "S",
+   "field": "AI/CV",
+   "abbr": "ECCV",
+   "name": "European Conference on Computer Vision",
+   "note": "발표형태 통합"
+  },
+  {
+   "code": "2024-S-014",
+   "grade": "S",
+   "field": "AI/NLP",
+   "abbr": "EMNLP",
+   "name": "Conference on Empirical Methods in Natural Language Processing",
+   "note": ""
+  },
+  {
+   "code": "2024-S-015",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "EUROCRYPT",
+   "name": "International Conference on the Theory and Applications of Cryptographic Techniques",
+   "note": ""
+  },
+  {
+   "code": "2024-S-016",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "EuroSys",
+   "name": "European C onference on Computer Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-S-017",
+   "grade": "S",
+   "field": "CS/Alg",
+   "abbr": "FOCS",
+   "name": "IEEE Symposium on Foundations of Computer Science",
+   "note": ""
+  },
+  {
+   "code": "2024-S-018",
+   "grade": "S",
+   "field": "CS/SE",
+   "abbr": "FSE",
+   "name": "ACM International Conference on the Foundations of Software Engineering",
+   "note": "학회명, 약칭 변경"
+  },
+  {
+   "code": "2024-S-019",
+   "grade": "S",
+   "field": "CS/Arch",
+   "abbr": "HPCA",
+   "name": "International Symposium on High-Performance Computer Architecture",
+   "note": ""
+  },
+  {
+   "code": "2024-S-020",
+   "grade": "S",
+   "field": "AI/CV",
+   "abbr": "ICCV",
+   "name": "IEEE/CVF International Conference on Computer Vision",
+   "note": "발표형태 통합"
+  },
+  {
+   "code": "2024-S-021",
+   "grade": "S",
+   "field": "CS/DB",
+   "abbr": "ICDE",
+   "name": "IEEE International Conference on Data Engineering",
+   "note": ""
+  },
+  {
+   "code": "2024-S-022",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "ICDM",
+   "name": "IEEE Interna tional Conference on Data Mining",
+   "note": ""
+  },
+  {
+   "code": "2024-S-023",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "ICFP",
+   "name": "ACM International Conference on Functional Programming",
+   "note": ""
+  },
+  {
+   "code": "2024-S-024",
+   "grade": "S",
+   "field": "AI/ML",
+   "abbr": "ICLR",
+   "name": "International Conference on Learning Representations",
+   "note": "상향"
+  },
+  {
+   "code": "2024-S-025",
+   "grade": "S",
+   "field": "AI/ML",
+   "abbr": "ICML",
+   "name": "IEEE International Conference on Machine Learning",
+   "note": ""
+  },
+  {
+   "code": "2024-S-026",
+   "grade": "S",
+   "field": "CS/SE",
+   "abbr": "ICSE",
+   "name": "IEEE/ACM International Conference on Software Engineering",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-S-027",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "INFOCOM",
+   "name": "IEEE Conference on Computer Communicat ions",
+   "note": ""
+  },
+  {
+   "code": "2024-S-028",
+   "grade": "S",
+   "field": "CS/Arch",
+   "abbr": "ISCA",
+   "name": "ACM/IEEE International Symposium on Computer Architecture",
+   "note": ""
+  },
+  {
+   "code": "2024-S-029",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "ISMAR",
+   "name": "IEEE International Symposium on Mixed and Augmented Reality",
+   "note": ""
+  },
+  {
+   "code": "2024-S-030",
+   "grade": "S",
+   "field": "AI/Bio",
+   "abbr": "ISMB",
+   "name": "Intelligent  Systems for Molecular Biology",
+   "note": ""
+  },
+  {
+   "code": "2024-S-031",
+   "grade": "S",
+   "field": "CS/SE",
+   "abbr": "ISSTA",
+   "name": "ACM SIGSOFT International Symposium on Software Testing and Analysis",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-S-032",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "KDD",
+   "name": "ACM SIGKDD Conference on Knowledge Discovery and Data Mining",
+   "note": ""
+  },
+  {
+   "code": "2024-S-033",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "LICS",
+   "name": "ACM/IEEE Symposium on Logic in Computer Science",
+   "note": ""
+  },
+  {
+   "code": "2024-S-034",
+   "grade": "S",
+   "field": "AI/Bio",
+   "abbr": "MICCAI",
+   "name": "International Conference on Medical Image Computing and Computer Assisted Intervention",
+   "note": "상향"
+  },
+  {
+   "code": "2024-S-035",
+   "grade": "S",
+   "field": "CS/Arch",
+   "abbr": "MICRO",
+   "name": "IEEE/ACM International Symposium on Microarchitecture",
+   "note": ""
+  },
+  {
+   "code": "2024-S-036",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "MobiCom",
+   "name": "ACM International Conference on Mobile Computing and Networking",
+   "note": ""
+  },
+  {
+   "code": "2024-S-037",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "MobiSys",
+   "name": "ACM International Conference on Mobile Systems, Applications, and Services",
+   "note": ""
+  },
+  {
+   "code": "2024-S-038",
+   "grade": "S",
+   "field": "AI/NLP",
+   "abbr": "NAACL",
+   "name": "Conference of the North American Chapter of the Association for Computational Linguistics",
+   "note": "학회명, 약칭 변경"
+  },
+  {
+   "code": "2024-S-039",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "NDSS",
+   "name": "ISOC Network & Distributed System Security Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-S-040",
+   "grade": "S",
+   "field": "AI/ML",
+   "abbr": "NeurIPS",
+   "name": "Conference on Neural Information Processing Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-S-041",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "OOPSLA",
+   "name": "ACM SIGPLAN International Conference on Object-Oriented Programming, Systems, Languages, and Applications",
+   "note": ""
+  },
+  {
+   "code": "2024-S-042",
+   "grade": "S",
+   "field": "CS/Arch",
+   "abbr": "PACT",
+   "name": "International Conference on Parallel Architectures and Compilation Techniques",
+   "note": ""
+  },
+  {
+   "code": "2024-S-043",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "PLDI",
+   "name": "ACM SIGPLAN Conference on Programming Language Design and Implementation",
+   "note": ""
+  },
+  {
+   "code": "2024-S-044",
+   "grade": "S",
+   "field": "CS/HPC",
+   "abbr": "PODC",
+   "name": "ACM Symposium on Principles of Distributed Computing",
+   "note": "상향"
+  },
+  {
+   "code": "2024-S-045",
+   "grade": "S",
+   "field": "CS/DB",
+   "abbr": "PODS",
+   "name": "ACM SIGMOD-SIGACT-SIGART Symposium on Principles of Database Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-S-046",
+   "grade": "S",
+   "field": "CS/PL",
+   "abbr": "POPL",
+   "name": "ACM-SIGACT Symposium on Principles of Programming Languages",
+   "note": ""
+  },
+  {
+   "code": "2024-S-047",
+   "grade": "S",
+   "field": "CS/HPC",
+   "abbr": "PPoPP",
+   "name": "ACM SIGPLAN Symposium on Principles and Practice of Parallel Programming",
+   "note": ""
+  },
+  {
+   "code": "2024-S-048",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "RTAS",
+   "name": "IEEE Real-Time and Embedded Technology and Applications Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-S-049",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "RTSS",
+   "name": "IEEE Real-Time Systems Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-S-050",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "S&P",
+   "name": "IEEE Symposium on Security and Privacy",
+   "note": ""
+  },
+  {
+   "code": "2024-S-051",
+   "grade": "S",
+   "field": "CS/HPC",
+   "abbr": "SC",
+   "name": "ACM/IEEE International Conference for High Performance Computing, Networking, Storage, and Analysis",
+   "note": ""
+  },
+  {
+   "code": "2024-S-052",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "SIGCOMM",
+   "name": "ACM Conference on Applications, Technologies, Architectures, and Protocols for Computer Communication",
+   "note": ""
+  },
+  {
+   "code": "2024-S-053",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "SIGGRAPH",
+   "name": "ACM SIG International Conference on Computer Graphics and Interactive Techniques",
+   "note": ""
+  },
+  {
+   "code": "2024-S-054",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "SIGGRAPH",
+   "name": "ASIA ACM SIG International Conference on Computer Graphics and Interactive Techniques Asia",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-S-055",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "SIGIR",
+   "name": "ACM International Conference on Research and Development in Information Retrieval",
+   "note": ""
+  },
+  {
+   "code": "2024-S-056",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "SIGMETRICS",
+   "name": "ACM SIG on Computer and Communications Metrics and Performance",
+   "note": ""
+  },
+  {
+   "code": "2024-S-057",
+   "grade": "S",
+   "field": "CS/DB",
+   "abbr": "SIGMOD",
+   "name": "ACM SIGMOD International Conference on Management of Data",
+   "note": ""
+  },
+  {
+   "code": "2024-S-058",
+   "grade": "S",
+   "field": "CS/Alg",
+   "abbr": "SOCG",
+   "name": "Annual Symposium on Computational Geometry",
+   "note": ""
+  },
+  {
+   "code": "2024-S-059",
+   "grade": "S",
+   "field": "CS/Alg",
+   "abbr": "SODA",
+   "name": "ACM/SIAM Sy mposium on Discrete Algorithms",
+   "note": ""
+  },
+  {
+   "code": "2024-S-060",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "SOSP",
+   "name": "ACM SIGOPS Symposium on Operating Systems Principles",
+   "note": ""
+  },
+  {
+   "code": "2024-S-061",
+   "grade": "S",
+   "field": "CS/Alg",
+   "abbr": "STOC",
+   "name": "ACM Symposium on Theory of Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-S-062",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "UBICOMP",
+   "name": "ACM International Joint Conference on Pervasive and Ubiquitous Computing",
+   "note": "상향"
+  },
+  {
+   "code": "2024-S-063",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "UIST",
+   "name": "ACM Symposium on User Interface Software and Technology",
+   "note": ""
+  },
+  {
+   "code": "2024-S-064",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "USENIX",
+   "name": "ATC USENIX Annual Technical Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-S-065",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "USENIX",
+   "name": "FAST USENIX Conference on File and Storage Technologies",
+   "note": ""
+  },
+  {
+   "code": "2024-S-066",
+   "grade": "S",
+   "field": "CS/Net",
+   "abbr": "USENIX",
+   "name": "NSDI USENIX Symposium on Networked Systems Design and Implementation",
+   "note": ""
+  },
+  {
+   "code": "2024-S-067",
+   "grade": "S",
+   "field": "CS/OS",
+   "abbr": "USENIX",
+   "name": "OSDI USENIX Symposium on Operating Systems Design and Implementation",
+   "note": ""
+  },
+  {
+   "code": "2024-S-068",
+   "grade": "S",
+   "field": "CS/Sec",
+   "abbr": "USENIX",
+   "name": "Security USENIX Security Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-S-069",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "VIS",
+   "name": "IEEE Visualization Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-S-070",
+   "grade": "S",
+   "field": "CS/DB",
+   "abbr": "VLDB",
+   "name": "International Conference on Very Large DataBases",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-S-071",
+   "grade": "S",
+   "field": "CS/CGI",
+   "abbr": "VR",
+   "name": "IEEE Virtual Reality Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-S-072",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "WSDM",
+   "name": "ACM International Conference on Web Search and Data Mining",
+   "note": "상향"
+  },
+  {
+   "code": "2024-S-073",
+   "grade": "S",
+   "field": "CS/DM",
+   "abbr": "WWW",
+   "name": "World-Wide Web Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-001",
+   "grade": "A",
+   "field": "AI/ML",
+   "abbr": "AAMAS",
+   "name": "International Conference on Autonomous Agents and Multi-agent Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-002",
+   "grade": "A",
+   "field": "AI/CV",
+   "abbr": "ACCV",
+   "name": "Asian Conference on Computer Vision",
+   "note": ""
+  },
+  {
+   "code": "2024-A-003",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "ACL Findings",
+   "name": "Annual Meeting of the Association for Computational Linguistics",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-004",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "ACNS",
+   "name": "International Conference on Applied Cryptography and Network Security",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-005",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "ACSAC",
+   "name": "ACM Annual Computer Security Applications Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-006",
+   "grade": "A",
+   "field": "AI/ML",
+   "abbr": "AISTATS",
+   "name": "International Conference on Artificial Intelligence and Statistics",
+   "note": ""
+  },
+  {
+   "code": "2024-A-007",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "ANCS",
+   "name": "ACM/IEEE Symposium on Architectures for Networking and Communications Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-008",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "ASIACCS",
+   "name": "ACM Asia Conference on Computer and Communications Security",
+   "note": ""
+  },
+  {
+   "code": "2024-A-009",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "ASIACRYPT",
+   "name": "International Conference on the Theory and Application of Cryptology and Information Security",
+   "note": ""
+  },
+  {
+   "code": "2024-A-010",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "ASONAM",
+   "name": "International Conference on Advances in Social Networks Analysis and Mining",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-011",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "BCB",
+   "name": "ACM Conference on Bioinformatics, Computational Biology, and Health Informatics",
+   "note": ""
+  },
+  {
+   "code": "2024-A-012",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "BIBM",
+   "name": "IEEE International Conference on Bioinformatics and Biomedicine",
+   "note": ""
+  },
+  {
+   "code": "2024-A-013",
+   "grade": "A",
+   "field": "CS/DB",
+   "abbr": "BIGDATA",
+   "name": "IEEE International Conference on BigData",
+   "note": ""
+  },
+  {
+   "code": "2024-A-014",
+   "grade": "A",
+   "field": "AI/CV",
+   "abbr": "BMVC",
+   "name": "British  Machine Vision Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-015",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "CASES",
+   "name": "International Conference on Compilers, Architecture, and Synthesis for Embedded Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-016",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "CC",
+   "name": "International Conference on Compiler Construction",
+   "note": ""
+  },
+  {
+   "code": "2024-A-017",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "CCC",
+   "name": "IEEE Confer ence on Computational Complexity",
+   "note": ""
+  },
+  {
+   "code": "2024-A-018",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "CCGRID",
+   "name": "IEEE/ACM International Symposium on Cluster, Cloud, and Grid Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-019",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "CGO",
+   "name": "International Symposium on Code Generation and Optimization",
+   "note": ""
+  },
+  {
+   "code": "2024-A-020",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "CHES",
+   "name": "Conference on Cryptographic Hardware and Embedded Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-021",
+   "grade": "A",
+   "field": "CS/DB",
+   "abbr": "CIDR",
+   "name": "Biennial Conference on Innovative Data Systems Research",
+   "note": ""
+  },
+  {
+   "code": "2024-A-022",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "CLOUD",
+   "name": "IEEE International Conference on Cloud Computing",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-023",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "CLUSTER",
+   "name": "IEEE International Conference on Cluster Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-024",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "CODASPY",
+   "name": "ACM Conference on Data and Application Security and Privacy",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-025",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "CODES+ISSS",
+   "name": "International Conference on Hardware/Software Codesign and System Synthesis",
+   "note": ""
+  },
+  {
+   "code": "2024-A-026",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "COLING",
+   "name": "International Conference on Computational Linguistics",
+   "note": ""
+  },
+  {
+   "code": "2024-A-027",
+   "grade": "A",
+   "field": "AI/ML",
+   "abbr": "COLT",
+   "name": "Annual Conference on Computational Learning Theory",
+   "note": ""
+  },
+  {
+   "code": "2024-A-028",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "CONCUR",
+   "name": "International Conference on Concurrency Theory",
+   "note": ""
+  },
+  {
+   "code": "2024-A-029",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "CoNLL",
+   "name": "Conference on Computational Natural Language Learning",
+   "note": ""
+  },
+  {
+   "code": "2024-A-030",
+   "grade": "A",
+   "field": "AI/Robot",
+   "abbr": "CoRL",
+   "name": "Conference on Robot Learning",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-031",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "CPM",
+   "name": "Annual Symposium on Combinatorial Pattern Matching",
+   "note": ""
+  },
+  {
+   "code": "2024-A-032",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "CSCW",
+   "name": "ACM Conference on Computer supported cooperative work",
+   "note": ""
+  },
+  {
+   "code": "2024-A-033",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "CSF",
+   "name": "IEEE Computer Security Foundations Symposium",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-034",
+   "grade": "A",
+   "field": "CS/DB",
+   "abbr": "DASFAA",
+   "name": "International Conference on Database Systems for Advanced Applications",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-035",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "DATE",
+   "name": "Design Automation and Test in Europe Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-036",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "DISC",
+   "name": "International Symposium on Distributed Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-037",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "DLT",
+   "name": "International Conference on Developments in Language Theory",
+   "note": ""
+  },
+  {
+   "code": "2024-A-038",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "DSN",
+   "name": "IEEE/IFIP International Conference on Dependable Systems and Networks",
+   "note": ""
+  },
+  {
+   "code": "2024-A-039",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "EACL",
+   "name": "Conference of the European Chapter of the Association for Computational Linguistics",
+   "note": ""
+  },
+  {
+   "code": "2024-A-040",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "ECCB",
+   "name": "European Conference on Computational Biology",
+   "note": ""
+  },
+  {
+   "code": "2024-A-041",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "ECOOP",
+   "name": "European Conference on Object Oriented Programming",
+   "note": ""
+  },
+  {
+   "code": "2024-A-042",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "ECRTS",
+   "name": "EuroMicro on Real-Time Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-043",
+   "grade": "A",
+   "field": "CS/DB",
+   "abbr": "EDBT",
+   "name": "Extending Database Technology",
+   "note": ""
+  },
+  {
+   "code": "2024-A-044",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "EMNLP Findings",
+   "name": "Conference on Empirical Methods in Natural Language Processing",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-045",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "EMSOFT",
+   "name": "ACM Conf erence on Embedded Software",
+   "note": ""
+  },
+  {
+   "code": "2024-A-046",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "ESA",
+   "name": "European Symposium on Algorithms",
+   "note": ""
+  },
+  {
+   "code": "2024-A-047",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "ESOP",
+   "name": "European Symposium on Programming",
+   "note": ""
+  },
+  {
+   "code": "2024-A-048",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "ESORICS",
+   "name": "European Symposium on Research in Computer Security",
+   "note": ""
+  },
+  {
+   "code": "2024-A-049",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "EG",
+   "name": "Eurographics",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-A-050",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "EURO-PAR",
+   "name": "European Conference on Parallel Prece ssing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-051",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "EuroS&P",
+   "name": "IEEE European Symposium on Security and Privacy",
+   "note": ""
+  },
+  {
+   "code": "2024-A-052",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "EuroVis",
+   "name": "Eurogra phics Conference on Visualization",
+   "note": ""
+  },
+  {
+   "code": "2024-A-053",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "FASE",
+   "name": "International Conference on Fundamental Approaches to Software Engineering",
+   "note": ""
+  },
+  {
+   "code": "2024-A-054",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "FC",
+   "name": "Financial Cr yptography and Data Security",
+   "note": ""
+  },
+  {
+   "code": "2024-A-055",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "FCCM",
+   "name": "IEEE International Symposium On Field- Programmable Custom Computing Machines",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-056",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "FM",
+   "name": "International Symposium on Formal Methods",
+   "note": ""
+  },
+  {
+   "code": "2024-A-057",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "FPGA",
+   "name": "International Symposium on Field Programmable Gate Arrays",
+   "note": ""
+  },
+  {
+   "code": "2024-A-058",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "FPL",
+   "name": "International Conference on Field- Programmable Logic and Applications",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-059",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "FSE",
+   "name": "Conference on Fast Software Encryption",
+   "note": ""
+  },
+  {
+   "code": "2024-A-060",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "HPDC",
+   "name": "International ACM Symposium on High Performance Distributed Computing",
+   "note": "하향"
+  },
+  {
+   "code": "2024-A-061",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "i3D",
+   "name": "ACM SIGGRAPH Symposium on Interactive 3D Graphics and Games",
+   "note": ""
+  },
+  {
+   "code": "2024-A-062",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "ICALP",
+   "name": "International Colloquium on Automata, Languages and Programming",
+   "note": ""
+  },
+  {
+   "code": "2024-A-063",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "ICASSP",
+   "name": "IEEE International Conference on Acoustics, Speech and Signal Processing",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-064",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "ICCAD",
+   "name": "IEEE/ACM International Conference on Computer-Aided Design",
+   "note": ""
+  },
+  {
+   "code": "2024-A-065",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "ICCD",
+   "name": "IEEE International Conference on Computer Design",
+   "note": ""
+  },
+  {
+   "code": "2024-A-066",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "ICCPS",
+   "name": "ACM/IEEE International Conference on Cyber- Physical Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-067",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "ICDCS",
+   "name": "IEEE International Conference on Distributed Computing Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-068",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "ICN",
+   "name": "ACM Conference on Information-Centric Networking",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-069",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "ICNP",
+   "name": "IEEE International Conference on Network Protocols",
+   "note": ""
+  },
+  {
+   "code": "2024-A-070",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "ICPP",
+   "name": "International Conference on Parallel Processing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-071",
+   "grade": "A",
+   "field": "AI/Robot",
+   "abbr": "ICRA",
+   "name": "IEEE International Conference on Robotics and Automation",
+   "note": ""
+  },
+  {
+   "code": "2024-A-072",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "ICS",
+   "name": "ACM International Conference on Supercomputing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-073",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "FSEICSME",
+   "name": "IEEE International Conference on Software Maintenance and Evolution",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-A-074",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "ICSOC",
+   "name": "International Conference on Service-Oriented Computing",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-A-075",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "ICST",
+   "name": "IEEE International Conference on Software Testing, Verification and Validation",
+   "note": ""
+  },
+  {
+   "code": "2024-A-076",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "ICWS",
+   "name": "International Conference on Web Services",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-A-077",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "ICWSM",
+   "name": "International Conference on Weblogs and Social Media",
+   "note": ""
+  },
+  {
+   "code": "2024-A-078",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "IISWC",
+   "name": "IEEE International Symposium on Workload Characterization",
+   "note": ""
+  },
+  {
+   "code": "2024-A-079",
+   "grade": "A",
+   "field": "AI/ML",
+   "abbr": "IJCAI",
+   "name": "International Joint Conference on Artificial Intelligence",
+   "note": ""
+  },
+  {
+   "code": "2024-A-080",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "IJCNLP",
+   "name": "International Joint Conference on Natural Language Processing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-081",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "IMC",
+   "name": "ACM Internet Measurement Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-082",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "InterSpeech",
+   "name": "Conference of the International Speech Communication Association",
+   "note": ""
+  },
+  {
+   "code": "2024-A-083",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "IPDPS",
+   "name": "IEEE International Parallel and Distributed Processing Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-A-084",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "IPMI",
+   "name": "International Conference on Information Processing in Medical Imaging",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-085",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "IPSN",
+   "name": "ACM/IEEE Information Processing in Sensor Networks",
+   "note": ""
+  },
+  {
+   "code": "2024-A-086",
+   "grade": "A",
+   "field": "AI/Robot",
+   "abbr": "IROS",
+   "name": "IEEE/RSJ International Conference on Intelligent Robots and Systems",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-087",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "ISAAC",
+   "name": "International Symposium on Algorithms and Computation",
+   "note": ""
+  },
+  {
+   "code": "2024-A-088",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "ISLPED",
+   "name": "IEEE International Symposium on Low-Power Electronics and Design",
+   "note": ""
+  },
+  {
+   "code": "2024-A-089",
+   "grade": "A",
+   "field": "CS/Arch",
+   "abbr": "ISPASS",
+   "name": "IEEE International Symposium on Performance Analysis of Systems and Software",
+   "note": ""
+  },
+  {
+   "code": "2024-A-090",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "ISSRE",
+   "name": "IEEE International Symposium on Software Reliability Engineering",
+   "note": ""
+  },
+  {
+   "code": "2024-A-091",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "ISWC",
+   "name": "International Semantic Web Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-092",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "IUI",
+   "name": "International Conference on Intelligent User Interfaces",
+   "note": ""
+  },
+  {
+   "code": "2024-A-093",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "LCTES",
+   "name": "ACM ACM SIGPLAN Conference on Languages, Compilers and Tools for Embedded Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-094",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "MASCOTS",
+   "name": "IEEE Symposium Model Analysis and Simulation of Computer and Telecommunications Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-095",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "MASS",
+   "name": "IEEE International Conference on Mobile Ad- Hoc and Smart Systems",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-096",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "MFCS",
+   "name": "International Symposium on Mathematical Foundations of Computer Science",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-097",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "MIDDLEWARE",
+   "name": "ACM/IFIP/USENIX International Middleware Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-098",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "MLSys",
+   "name": "Conference on Machine Learning and Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-099",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "MM",
+   "name": "ACM Multimedia Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-100",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "MMsys",
+   "name": "ACM Mul timedia Systems Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-101",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "MobiHoc",
+   "name": "ACM International Symposium on Mobile Ad Hoc Networking and Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-102",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "MODELS",
+   "name": "ACM/IEEE International Conference on Model Driven Engineering Languages and Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-103",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "MSR",
+   "name": "International Conference on Mining Software Repositories",
+   "note": ""
+  },
+  {
+   "code": "2024-A-104",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "MSST",
+   "name": "IEEE International Conference on Massive Storage Systems and Technology",
+   "note": ""
+  },
+  {
+   "code": "2024-A-105",
+   "grade": "A",
+   "field": "AI/NLP",
+   "abbr": "NAACL Findings",
+   "name": "Conference of the North American Chapter of the Association for Computational Linguistics",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-106",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "NOMS",
+   "name": "IEEE/IFIP Network Operations and Management Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-A-107",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "PAKDD",
+   "name": "Pacific-Asia Conference on Knowledge Discovery and Data Mining",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-108",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "PAM",
+   "name": "Passive and Active Measurement Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-109",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "PERCOM",
+   "name": "IEEE International Conference on Pervasive Computing and Communications",
+   "note": ""
+  },
+  {
+   "code": "2024-A-110",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "PETS",
+   "name": "Proceedings on Privacy Enhancing Technol ogies",
+   "note": ""
+  },
+  {
+   "code": "2024-A-111",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "PG",
+   "name": "Pacific Conference on Computer Graphics and Applications",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-A-112",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "PKC",
+   "name": "International Conference on Practice and Theory in Public Key Cryptography",
+   "note": ""
+  },
+  {
+   "code": "2024-A-113",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "PKDD",
+   "name": "European Conference on Machine Learning and Principles and Practice of Knowledge Discovery in Databases",
+   "note": ""
+  },
+  {
+   "code": "2024-A-114",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "PSB",
+   "name": "Pacific  Symposium on Biocomputing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-115",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "RAID",
+   "name": "International Symposium on Recent Advances in Intrusion Detection",
+   "note": ""
+  },
+  {
+   "code": "2024-A-116",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "RE",
+   "name": "IEEE International Requirements Engineering Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-117",
+   "grade": "A",
+   "field": "AI/Bio",
+   "abbr": "RECOMB",
+   "name": "Research in Computational Molecular Bio logy",
+   "note": ""
+  },
+  {
+   "code": "2024-A-118",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "RecSys",
+   "name": "ACM Conference on Recommender Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-119",
+   "grade": "A",
+   "field": "AI/Robot",
+   "abbr": "RSS",
+   "name": "Robotics: Science and Systems Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-120",
+   "grade": "A",
+   "field": "CS/SE",
+   "abbr": "SANER",
+   "name": "IEEE International Conference on Software Analysis, Evolution and Reengineering",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-121",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "SAS",
+   "name": "International Static Analysis Symposium",
+   "note": ""
+  },
+  {
+   "code": "2024-A-122",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "SCA",
+   "name": "ACM SIGGRAPH / Eurographics Symposium on Computer Animation",
+   "note": ""
+  },
+  {
+   "code": "2024-A-123",
+   "grade": "A",
+   "field": "CS/DM",
+   "abbr": "SDM",
+   "name": "SIAM International Conference on Data Mining",
+   "note": ""
+  },
+  {
+   "code": "2024-A-124",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "SECON",
+   "name": "IEEE International Conference on Sensing, Communication, and Networking",
+   "note": ""
+  },
+  {
+   "code": "2024-A-125",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "SenSys",
+   "name": "ACM Conference on Embedded Networked Sensor Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-126",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "SGP",
+   "name": "Eurographics symposium on Geometry Processing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-127",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "SOCC",
+   "name": "ACM Symposium on Cloud Computing",
+   "note": ""
+  },
+  {
+   "code": "2024-A-128",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "SOUPS",
+   "name": "Symposium On Usable Privacy and Security",
+   "note": ""
+  },
+  {
+   "code": "2024-A-129",
+   "grade": "A",
+   "field": "CS/HPC",
+   "abbr": "SPAA",
+   "name": "ACM Symposium on Parallelism in Algorithms and Architectures",
+   "note": "202 4-A-13 0  CS OS SRDS IEEE Symposium on Reliable Distributed Sy stems A"
+  },
+  {
+   "code": "2024-A-130",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "SRDS",
+   "name": "IEEE Symposium on Reliable Distributed Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-131",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "STACS",
+   "name": "International Symposium on Theoretical Aspects of Computer Science",
+   "note": ""
+  },
+  {
+   "code": "2024-A-132",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "SWAT",
+   "name": "Scandinavian Symposium on Algorithm Theory",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-A-133",
+   "grade": "A",
+   "field": "CS/OS",
+   "abbr": "SYSTOR",
+   "name": "ACM International Systems and Storage Conference",
+   "note": ""
+  },
+  {
+   "code": "2024-A-134",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "TACAS",
+   "name": "International Conference on Tools and Algorithms for Construction and Analysis of Systems",
+   "note": ""
+  },
+  {
+   "code": "2024-A-135",
+   "grade": "A",
+   "field": "AI/ML",
+   "abbr": "UAI",
+   "name": "Conference on Uncertainty in Artificial Intelligence",
+   "note": ""
+  },
+  {
+   "code": "2024-A-136",
+   "grade": "A",
+   "field": "CS/PL",
+   "abbr": "VMCAI",
+   "name": "International Conference on Verification, Model Checking, and Abstract Interpretation",
+   "note": ""
+  },
+  {
+   "code": "2024-A-137",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "VRST",
+   "name": "ACM Symposium on Virtual Reality Software and Technology",
+   "note": ""
+  },
+  {
+   "code": "2024-A-138",
+   "grade": "A",
+   "field": "AI/CV",
+   "abbr": "WACV",
+   "name": "IEEE/CVF Winter Conference on Applications of Computer Vision",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-139",
+   "grade": "A",
+   "field": "CS/Alg",
+   "abbr": "WADS",
+   "name": "Algorithms and Data Structures Symposium",
+   "note": "학회명 변경"
+  },
+  {
+   "code": "2024-A-140",
+   "grade": "A",
+   "field": "CS/CGI",
+   "abbr": "WHC",
+   "name": "IEEE World Haptics Conference",
+   "note": "약칭 변경"
+  },
+  {
+   "code": "2024-A-141",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "WiOpt",
+   "name": "IEEE International Symposium on Modeling and Optimization in Mobile, Ad hoc, and Wireless Networks",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-142",
+   "grade": "A",
+   "field": "CS/Sec",
+   "abbr": "WiSec",
+   "name": "ACM Conference on Security and Privacy in Wireless and Mobile Networks",
+   "note": "신규"
+  },
+  {
+   "code": "2024-A-143",
+   "grade": "A",
+   "field": "CS/Net",
+   "abbr": "WoWMoM",
+   "name": "IEEE International Symposium on a World of Wireless Mobile and Multimedia Networks",
+   "note": ""
+  }
+ ]
+}

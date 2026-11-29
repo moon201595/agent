@@ -752,12 +752,17 @@ def already_shown(db_path: Path, profile_id: str) -> set[str]:
             "SELECT paper_key FROM profile_shown WHERE profile_id=?", (profile_id,))}
 
 
-SCHEDULES = ("daily", "manual")
+# 기초 논문 리뷰 프로필(2026-11-29, base_review)의 주기 값. 이 프로필은 공부 목록이라 반응·주간 관리·외부 정찰이 키워드를 바꾸면 안 된다.
+STUDY_SCHEDULE = "base_review"
+
+
+SCHEDULES = ("daily", "manual", STUDY_SCHEDULE)
 
 
 def set_schedule(db_path: Path, profile_id: str, frequency: str) -> None:
     """스캔 주기만 바꾼다. `create_profile` 을 거치지 않는 이유: 주기는 키워드 스냅숏(revision)의 일부가 아니다 — 그걸로 바꾸면
-    키워드가 그대로인 revision 이 하나 더 생겨 변경 이력만 흐린다. daily 는 새벽 cron 이 스캔하고 메일을 보내고, manual 은 수동 실행만."""
+    키워드가 그대로인 revision 이 하나 더 생겨 변경 이력만 흐린다. daily 는 새벽 cron 이 스캔하고 메일을 보내고, manual 은 수동 실행만,
+    base_review 는 일일 스캔 대신 격주 기초 논문 리뷰 묶음(base_review.py)만 받는다."""
     if frequency not in SCHEDULES:
         raise ValueError(f"unknown_schedule:{frequency}")
     init_db(db_path)
@@ -887,6 +892,14 @@ def list_profiles(db_path: Path, schedule: str | None = None) -> list[str]:
             return [r[0] for r in con.execute("SELECT profile_id FROM profiles ORDER BY profile_id")]
         return [r[0] for r in con.execute(
             "SELECT profile_id FROM profiles WHERE COALESCE(schedule_frequency, 'daily')=? ORDER BY profile_id", (schedule,))]
+
+
+def list_adaptive_profiles(db_path: Path) -> list[str]:
+    """키워드를 스스로 조정하는 프로필 — 기초 논문 리뷰 프로필만 뺀다. `manual` 프로필은 그대로 넣는다(AGENTS: 메일은 안 가도 주간 관리는 돈다)."""
+    init_db(db_path)
+    with closing(sqlite3.connect(db_path)) as con, con:
+        return [r[0] for r in con.execute(
+            "SELECT profile_id FROM profiles WHERE COALESCE(schedule_frequency, 'daily')<>? ORDER BY profile_id", (STUDY_SCHEDULE,))]
 
 
 def next_since(db_path: Path, profile_id: str, source: str = "arxiv",

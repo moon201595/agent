@@ -635,9 +635,13 @@ def _render_settings(db_path, pid: str, profile: dict) -> None:
         st.markdown("**수신자**")
         _render_recipients(db_path, pid)
         freq, _at = research_profile.get_schedule(db_path, pid)
-        new_freq = st.selectbox("발송 주기", ["daily", "manual"], index=0 if freq == "daily" else 1,
-                                format_func=lambda v: "매일 새벽 05:00 스캔·발송" if v == "daily" else "수동 실행만",
-                                key=f"sched_{pid}")
+        # 선택지는 research_profile.SCHEDULES 그대로 — 두 값만 두면 기초 논문 리뷰 프로필(base_review)을 여는 순간
+        # index 가 manual 로 잡혀 저장까지 됐다(2026-11-29 확인).
+        labels = {"daily": "매일 새벽 05:00 스캔·발송", "manual": "수동 실행만",
+                  research_profile.STUDY_SCHEDULE: "격주 기초 논문 리뷰(일일 스캔 없음)"}
+        options = list(research_profile.SCHEDULES)
+        new_freq = st.selectbox("발송 주기", options, index=options.index(freq) if freq in options else 0,
+                                format_func=lambda v: labels.get(v, v), key=f"sched_{pid}")
         if new_freq != freq:
             research_profile.set_schedule(db_path, pid, new_freq)
             st.rerun()
@@ -658,7 +662,9 @@ def _render_settings(db_path, pid: str, profile: dict) -> None:
             st.dataframe(styled, hide_index=True, width="stretch")
         else:
             st.caption("아직 실행 이력 없음")
-        if st.button("지금 스캔 실행 (메일 없음)", key=f"scan_now_{pid}"):
+        if freq == research_profile.STUDY_SCHEDULE:
+            st.caption("격주 기초 논문 리뷰 프로필 — 일일 검색을 하지 않는다(base_review.py)")
+        elif st.button("지금 스캔 실행 (메일 없음)", key=f"scan_now_{pid}"):
             if not profile["core_topics"]:
                 st.error("핵심 키워드가 없어서 검색어를 만들 수 없음")
             else:
@@ -1022,7 +1028,7 @@ def _render_profiles_table(db_path) -> None:
         m, r = o["mails"], o["reactions"]
         label = ops_dashboard.agent_status_label(o["last_agent"])
         kind = "bad" if "실패" in label else ("ok" if "적용" in label else "")
-        rows.append(f"<tr><td>{_h(o['field'])}</td><td>{_h(pid)}</td><td>{'매일' if o['schedule'] == 'daily' else '수동'}</td>"
+        rows.append(f"<tr><td>{_h(o['field'])}</td><td>{_h(pid)}</td><td>{ {'daily': '매일', research_profile.STUDY_SCHEDULE: '격주 기초 논문'}.get(o['schedule'], '수동') }</td>"
                     f"<td class='r'>{m['issues']}</td><td class='r'>{m['papers']}</td><td class='r'>{r['valid']}</td>"
                     f"<td class='r'>{o['keywords']['core']}</td><td class='r'>{len(o['recipients'])}</td><td class='r'>{o['revision']}</td>"
                     f"<td>{_chip(label, kind)}</td></tr>")

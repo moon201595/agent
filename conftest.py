@@ -95,6 +95,18 @@ def _no_real_research_assets_collect(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_base_review(monkeypatch):
+    """기초 논문 리뷰(2026-11-29)는 S2·OpenAlex 를 httpx 로, Claude 를 CLI 로 직접 부른다 — 다른 차단이 안 닿는다. 세 자리를 막는다.
+    시험은 가짜 Runner 를 넘기거나 이 이름들을 자기 가짜로 다시 덮는다."""
+    import base_review
+
+    def refuse(*args, **kwargs):
+        raise ConnectionError("테스트에서 실제 기초 논문 리뷰 외부 호출")
+    for name in ("_http_get", "_http_post", "_cli"):
+        monkeypatch.setattr(base_review, name, refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_external_scout(monkeypatch):
     """외부 정찰(2026-09-30)이 테스트에서 실제 Codex 웹검색·Claude·S2 를 부르지 않게 한다. 정찰 테스트는 가짜를 인자로 넘긴다."""
     import external_scout

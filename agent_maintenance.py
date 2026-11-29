@@ -985,6 +985,10 @@ def run_profile(db: Path, profile_id: str, runner, now: datetime | None = None, 
     now = now or _now()
     week = week_of(now)
     try:
+        if research_profile.get_schedule(db, profile_id)[0] == research_profile.STUDY_SCHEDULE:
+            # `--profile` 로 직접 지정해도 기초 논문 리뷰 프로필은 조정하지 않는다(Codex 검토 2026-11-29: 명시 지정이 목록 필터를 우회했다).
+            # 조회가 이 try 안에 있어야 한 프로필의 DB 오류가 주간 관리 전체를 멈추지 않는다(Codex 2차 검토).
+            return {"profile_id": profile_id, "week": week, "status": "skipped_study_profile"}
         init_db(db)
         if not _reserve(db, profile_id, week, now, force):
             return {"profile_id": profile_id, "week": week, "status": "already_ran"}
@@ -1039,7 +1043,7 @@ def run_profile(db: Path, profile_id: str, runner, now: datetime | None = None, 
 def run_week(db: Path, runner=None, now: datetime | None = None, force: bool = False,
              profile_ids: list[str] | None = None) -> list[dict]:
     runner = runner or HeadlessRunner()
-    ids = profile_ids or research_profile.list_profiles(db)
+    ids = profile_ids or research_profile.list_adaptive_profiles(db)
     return [run_profile(db, pid, runner, now=now, force=force) for pid in ids]
 
 
@@ -1071,7 +1075,7 @@ def catch_up_targets(db: Path, now: datetime | None = None) -> list[str]:
     skip = {pid for pid, status, started in rows
             if status in DONE_STATUSES or (status == "failed" and started
                                             and datetime.fromisoformat(started).astimezone(KST).date() == day)}
-    return [pid for pid in research_profile.list_profiles(db) if pid not in skip]
+    return [pid for pid in research_profile.list_adaptive_profiles(db) if pid not in skip]
 
 
 def applied_since(db: Path, profile_id: str, since: datetime) -> list[dict]:
@@ -1202,7 +1206,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(r, ensure_ascii=False))
         return 1 if any(r["status"] == "failed" for r in results) else 0
     if args.brief_only:
-        for pid in args.profile or research_profile.list_profiles(db):
+        for pid in args.profile or research_profile.list_adaptive_profiles(db):
             b = build_brief(db, pid)
             print(json.dumps(b.data if b else None, ensure_ascii=False, indent=1))
         return 0

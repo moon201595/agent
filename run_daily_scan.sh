@@ -101,6 +101,10 @@ LOCKFILE="logs/daily_scan.lock"
     # 주 첫 근무일에 실패하면 다음 근무일이 자동으로 다시 한다. 그 주가 끝났어도 재고가 메일 한 번 치(max_items)보다 적은 프로필은
     # 그날 보충한다(2026-11-19 — 주 1회 공급이 화·목 수요보다 적어 에이전트 메일의 절이 빠졌다). 스캔 종료코드·종료 줄은 바꾸지 않는다(점검·보고가 그 줄을 읽는다).
     timeout --kill-after=30 2700 .venv/bin/python research_assets_collect.py || echo "  [참고 자료] 수집 실패·시간 초과(무시)"
+
+    # 격주 에이전트 기초 논문 리뷰(2026-11-29 사용자 결정, base_review.py). 발송 회차가 아니면 참고문헌만 조금 더 받고 끝난다.
+    # 첫 발송일(설정 schedule.first_date)을 정하기 전에는 아무것도 보내지 않는다. 실패해도 체인은 이어진다(규칙 6).
+    timeout --kill-after=30 3000 .venv/bin/python base_review.py --due || echo "  [기초 논문] 실패·시간 초과(무시)"
 } >> logs/daily_scan.log 2>&1
 
 # 실행 직후에 스스로 보고서를 남긴다 — 보고가 "그때 누가 붙어 있었는가"에
