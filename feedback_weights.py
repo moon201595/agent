@@ -236,6 +236,10 @@ def _result_from_run(row: sqlite3.Row, already_ran: bool = False) -> dict:
 
 def update_profile(db: Path, profile_id: str, now: datetime | None = None) -> dict:
     """한 KST 날짜에 한 번, 유효 반응을 해당 프로필의 가중치에 적용한다."""
+    import research_profile
+    if research_profile.get_schedule(db, profile_id)[0] == research_profile.STUDY_SCHEDULE:
+        # 기초 논문 리뷰 프로필은 공부 목록이다 — 화면의 '지금 스캔'·단일 프로필 실행으로 들어와도 옛 반응이 키워드를 움직이면 안 된다(Codex 검토 2026-11-29).
+        return {"profile_id": profile_id, "skipped": "study_profile", "changes": []}
     init_db(db)
     now_utc = _utc(now or _now())
     run_date = _run_date(now_utc)

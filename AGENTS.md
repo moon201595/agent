@@ -55,16 +55,17 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
 - **cron 으로 뜬 실행은 열린 파일 soft 한도가 1024 다**(2026-11-02 실측, Windows 작업은 10240). SQLite 연결이 GC 전까지 안 닫혀 10/23·10/30 에 Errno 24 로
   메일 일부가 빠졌다. `run_daily_scan.sh` 가 맨 앞에서 `ulimit -n 10240` 으로 올린다(완화). 근본 수정은 같은 날 했다(연결을 닫는 규약, 아래 코드 스타일) —
   ulimit 줄은 방어로 남긴다(PROGRESS §272).
-- **아침 프로필 순서는 고정이다** — 우리팀 → 에이전트 → 로봇 → 비전(`run_profile_scan.DAILY_ORDER`, 2026-11-06 사용자 결정). 그날 첫 arXiv 요청이 429 를
+- **아침 프로필 순서는 고정이다** — 우리팀 → 에이전트 → 로봇 → 비전(`run_profile_scan.DAILY_ORDER`, 2026-11-06 사용자 결정. 우리팀은 2026-11-29 에
+  기초 논문 리뷰로 바뀌어 일일 스캔에서 빠졌다 — 순서 목록에 남아 있어도 daily 프로필만 돈다). 그날 첫 arXiv 요청이 429 를
   맞기 쉬워 맨 앞 프로필만 arXiv 를 잃었다(그전 가나다순 맨 앞 team_agent). 첫 바퀴에서 arXiv 가 통째로 실패한 프로필은 S2·요약·발송 전에 멈추고
   다른 프로필 뒤에 한 번 더 돈다(`scan_search.ARXIV_DEFER`, PROGRESS §275) — 그날은 그 프로필 메일이 맨 뒤로 간다.
 - **주간 관리가 실패하거나 못 돌면 바로 다음 근무일 아침에 한 번만 다시 한다**(`agent_maintenance --catch-up`, 2026-10-01 §202) —
   실패 행은 다시 잡히고 끝난 상태·applying 은 안 잡힌다. 그보다 늦으면 다음 주간 관리를 기다린다(사용자 결정).
 - **주간 관리는 "월요일"이 아니라 그 주 첫 근무일**(`work_calendar.is_weekly_day`)이다 — 월요일이 공휴일인 주가
   실제로 있다(2026-10-05 개천절 대체 휴일). 고정이면 그 주 키워드 조정이 통째로 건너뛴다.
-- **주간 관리는 모든 프로필에, 일일 스캔은 `schedule='daily'` 프로필에만 돈다.** `agent_maintenance.run_week` 는
-  `list_profiles(db)`(전체), `scan_all_profiles` 는 `list_profiles(db, schedule="daily")` 다 — 지금 네 프로필이 전부 daily 라
-  차이가 안 보이지만, `manual` 프로필을 만들면 **메일은 안 가는데 키워드는 매주 자동으로 바뀐다**(2026-09-20 확인).
+- **주간 관리는 기초 논문 리뷰 프로필을 뺀 모든 프로필에, 일일 스캔은 `schedule='daily'` 프로필에만 돈다.** `agent_maintenance.run_week`·
+  따라잡기·외부 정찰은 `list_adaptive_profiles(db)`(`schedule='base_review'` 만 뺌), `scan_all_profiles` 는 `list_profiles(db, schedule="daily")` 다.
+  `manual` 프로필을 만들면 **메일은 안 가는데 키워드는 매주 자동으로 바뀐다**(2026-09-20 확인). 지금 daily 는 에이전트·로봇·비전 셋이다(2026-11-29).
 - 주간 작업에는 **따로 된 cron 이 없다**(2026-09-19). `db_retention`(백업 뒤 정리) → `agent_maintenance`(헤드리스 Claude 제안 →
   Codex 판정 → Python 검증·적용)는 `run_daily_scan.sh` 가 **월요일(KST)에 일일 스캔보다 먼저** 같은 flock 안에서 돌린다 —
   그래야 바꾼 키워드가 그날 아침 검색에 바로 쓰인다(금요일에 바꾸면 신규가 거의 없는 주말을 헛돈다). 실패해도 스캔은 이어진다(규칙 6).
@@ -124,6 +125,11 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
   `research_assets_collect.py`(주 1회 과업별 GitHub·HF 검색 → 공식 사실 → Claude 선정 → Python 근거 대조 → Codex 사실 대조, `run_daily_scan.sh` 가 **발송 뒤** 부른다.
   그 주가 끝났어도 안 보낸 ready 가 `max_items` 보다 적은 프로필은 매 근무일 보충한다 — 2026-11-19). 화·목 밖 1회 발송은 config `extra_days`.
   링크·라이선스·버전은 Python 이 API 값으로만 쓴다 — 모델 출력 스키마에 그 칸이 없다. 과업 목록(`tasks.json`)은 검색 키워드와 섞지 않는다(PROGRESS §271).
+- `base_review.py`(격주 에이전트 기초 논문 리뷰, 2026-11-29 — 옛 '우리팀' 프로필 `team_ai_advance` 가 `schedule='base_review'` 로 받는다) ·
+  `venue_grades.py`(게재처 → 정보과학회 2024 S·A, 원문 `reference/kiise_2024_venues.json`). 에이전트 메일 논문의 S2 참고문헌으로 공통 인용을 세고,
+  Claude(구독 CLI)가 1쪽 정리를 쓰면 Python 이 초록과 대조한다. 연구실 과제 설명·주제·발송일은 `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
+  `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
+  (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
 - `external_scout.py` — 주 1회 **검색 바깥** 정찰(GPT 웹검색) → S2 공식 제목·초록으로 신원 확인 → 발견 직전 스캔 기준 놓침 단계 → Claude 검증 →
   주간 브리프 `E` 근거. 정찰의 평가·순위는 버린다. 외부 근거만으로 키워드를 더하려면 **놓친 외부 논문 2편 이상·가중치 0.7 이하·관심 밖 반응과
   충돌 없음**(`agent_maintenance.validate`). 최종 정책은 기존 Codex 판정 단계다. `term_discovery` 는 검색 **안쪽** 사각지대 몫이다.

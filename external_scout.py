@@ -558,7 +558,7 @@ def apply_verdicts(items: list[dict], verdict: dict) -> None:
 def _profiles(db: Path) -> list[dict]:
     import research_profile
     out = []
-    for pid in research_profile.list_profiles(db):
+    for pid in research_profile.list_adaptive_profiles(db):   # 기초 논문 리뷰 프로필은 정찰 대상이 아니다(2026-11-29)
         p = research_profile.get_profile(db, pid)
         if p:
             out.append({"id": pid, "name": p["name"], "core": sorted(p["core_topics"], key=str.lower),
