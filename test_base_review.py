@@ -13,7 +13,7 @@ import base_review as br
 PROJECTS = [{"name": "선도형 Agentic AI", "text": "비공개과제설명표식 제조 에이전트 엔진"}, {"name": "로봇 작업 스케줄링", "text": "계획기·VLA"}]
 CFG = {"profile_id": "p", "source_profiles": ["team_agent"], "projects": PROJECTS, "themes": [{"id": "t", "name": "추론과 행동", "pins": []}],
        "grades": ["S", "A"], "min_year": 2023, "allow_older": ["old-allowed"], "min_cocited": 5, "arxiv_min_cocited": 10, "papers_per_batch": 5,
-       "source_days": 180}
+       "source_days": 180, "jcr_q1": []}
 ABSTRACT = ("We propose ReAct. On HotpotQA it reduces hallucination, and on ALFWorld and WebShop it outperforms imitation and "
             "reinforcement learning methods by an absolute success rate of 34% and 10% respectively.")
 QUOTE = "an absolute success rate of 34% and 10% respectively"
@@ -239,7 +239,7 @@ def _batch_env(monkeypatch, metas):
     monkeypatch.setattr(br, "fetch_references", lambda ids, path, **k: {})
     monkeypatch.setattr(br, "cocitation", lambda cache, ids: ({m: 20 for m in metas}, 151))
     monkeypatch.setattr(br, "fetch_meta", lambda pins, refs=None: {p: metas[p] for p in pins if p in metas})
-    monkeypatch.setattr(br, "resolve_venue", lambda meta: GRADED_S)
+    monkeypatch.setattr(br, "resolve_venue", lambda meta, journals=None: GRADED_S)
 
 
 def _meta(pid, arxiv, doi=None):
@@ -575,3 +575,30 @@ def test_openalex_is_looked_up_by_identifier_before_title_search(monkeypatch):
     monkeypatch.setattr(br, "_http_get", lambda url, params=None, headers=None: (200, {"title": "MetaGPT", "doi": "https://doi.org/10.48550/arxiv.2999.00001"})
                         if "doi:" in url else (200, {"results": []}))
     assert br.resolve_venue({"title": "MetaGPT", "venue": "arXiv.org", "externalIds": {"ArXiv": "2308.00352"}})["status"] == "unverified"
+
+
+
+def test_jcr_q1_journals_need_evidence_and_exact_names(tmp_path, monkeypatch):
+    """근거·확인일 없는 학술지를 설정에 받거나, 목록 학술지 논문을 등급 밖으로 빼거나, 이름 꼬리만 같은 다른 학술지(…Linguistics 계열)를 목록 학술지로
+    치거나, 메일 머리에 확인 근거 대신 정보과학회 등급을 쓰면 실패한다(2026-11-29 사용자: JCR Q1 학술지 기준 추가)."""
+    journals = [{"name": "ACM Transactions on Information Systems", "aliases": ["ACM Trans. Inf. Syst."], "short": "ACM TOIS",
+                 "evidence": "ACM 2025 JCR 발표 10/258", "checked": "2026-11-29"}]
+    monkeypatch.setattr(br, "_http_get", lambda *a, **k: (500, None))
+    got = br.resolve_venue({"title": "Memory survey", "venue": "ACM Trans. Inf. Syst."}, journals)
+    assert got["status"] == "graded" and got["row"]["grade"] == "JCR" and br.eligible({"paperId": "p", "year": 2024}, got, 5, CFG) is None
+    assert "JCR Q1(2026-11 확인)" in br.header_line({"title": "T", "year": 2024}, got, 5, 151, date(2026, 11, 29))
+    other = br.resolve_venue({"title": "X", "venue": "ACM Transactions on Management Information Systems", "externalIds": {}}, journals)
+    assert other["status"] != "graded"
+    (tmp_path / "config.json").write_text(json.dumps({**CFG, "jcr_q1": [{"name": "Some Journal"}]}), encoding="utf-8")
+    with pytest.raises(br.ReviewError):
+        br.load_config(tmp_path)
+
+
+
+def test_theme_can_set_its_own_paper_count(tmp_path, monkeypatch):
+    """회차별 편수(papers)를 무시하고 기본 5편에서 자르거나, 설정보다 많이 실으면 실패한다(메모리 회차 7편, 2026-11-30 사용자 결정)."""
+    metas = {f"m{i}": _meta(f"m{i}", f"2301.0001{i}") for i in range(8)}
+    _batch_env(monkeypatch, metas)
+    cfg = {**CFG, "themes": [{"id": "t", "name": "메모리", "pins": list(metas), "papers": 7}]}
+    batch = br.build_batch("t", cfg, tmp_path, db_path=tmp_path / "db", runner=_Fake([_page()] * 7), today=date(2026, 12, 28))
+    assert len(batch["items"]) == 7

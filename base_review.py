@@ -107,6 +107,11 @@ def load_config(base: Path) -> dict:
     cfg.setdefault("arxiv_min_cocited", 10)
     cfg.setdefault("papers_per_batch", 5)
     cfg.setdefault("source_days", 180)
+    journals = cfg.setdefault("jcr_q1", [])
+    if not isinstance(journals, list) or not all(isinstance(j, dict) and j.get("name") and j.get("evidence") and j.get("checked")
+                                                 for j in journals):
+        # 근거·확인일 없는 학술지는 받지 않는다 — JCR 분위는 유료 자료라 무엇을 보고 Q1 이라 했는지 남아야 한다(규칙 7)
+        raise ReviewError("config_invalid", "jcr_q1")
     return cfg
 
 
@@ -382,7 +387,16 @@ def fetch_meta(paper_ids: list[str], refs: dict[str, dict] | None = None) -> dic
     return out
 
 
-def resolve_venue(meta: dict) -> dict:
+def match_journal(names: list[str], journals: list[dict]) -> dict | None:
+    """설정의 JCR Q1 학술지 목록(이름·별칭)과 정규화한 이름이 **같을 때만** — 학술지 이름은 꼬리만 같은 다른 학술지가 많다."""
+    wanted = {venue_grades.norm(n): j for j in journals for n in [j["name"], *(j.get("aliases") or [])]}
+    for name in names:
+        if (j := wanted.get(venue_grades.norm(name))):
+            return {"abbr": j.get("short") or j["name"], "grade": "JCR", "name": j["name"], "evidence": j["evidence"], "checked": j["checked"]}
+    return None
+
+
+def resolve_venue(meta: dict, journals: list[dict] | None = None) -> dict:
     """{'row', 'shown', 'status', 'via'}. status: graded(목록 행) · arxiv_only(학회·학술지 기록이 없다고 확인됨) · unlisted(목록 밖 게재처) ·
     side_event(워크숍 등) · unverified(확인 실패 — 빼야 한다). S2 가 arXiv 로만 적은 논문도 실제 게재처가 있다 — 신원이 맞는 OpenAlex 기록으로
     한 번 더 본다(MetaGPT·GAIA 가 ICLR, 2026-11-26 실측). S2 가 워크숍이라고 한 논문은 OpenAlex 가 본 학회라고 해도 등급을 주지 않는다."""
@@ -391,7 +405,7 @@ def resolve_venue(meta: dict) -> dict:
     real = [n for n in s2_names if n.lower() not in ("arxiv.org", "arxiv")]
     if any(venue_grades.is_side_event(n) for n in real):
         return {"row": None, "shown": real[0], "status": "side_event", "via": "S2"}
-    row = venue_grades.match(real)
+    row = venue_grades.match(real) or match_journal(real, journals or [])
     if row:
         return {"row": row, "shown": row["abbr"], "status": "graded", "via": "S2"}
     others = meta.get("openalex_venues")
@@ -403,7 +417,7 @@ def resolve_venue(meta: dict) -> dict:
     others = [n for n in others if isinstance(n, str) and n.strip() and n.lower() != "arxiv"]
     if any(venue_grades.is_side_event(n) for n in others):
         return {"row": None, "shown": others[0], "status": "side_event", "via": "OpenAlex"}
-    row = venue_grades.match(others)
+    row = venue_grades.match(others) or match_journal(others, journals or [])
     if row:
         return {"row": row, "shown": row["abbr"], "status": "graded", "via": "OpenAlex"}
     raw = real + others
@@ -420,6 +434,8 @@ def eligible(meta: dict, venue: dict, cocited: int, cfg: dict) -> str | None:
         return "공통 인용 부족"
     status = venue["status"]
     if status == "graded":
+        if venue["row"]["grade"] == "JCR":
+            return None                    # 설정의 JCR Q1 학술지(근거·확인일이 붙은 것만 들어온다, 2026-11-29 사용자 결정)
         return None if venue["row"]["grade"] in cfg["grades"] else "등급"
     if status == "arxiv_only":
         return None if cocited >= cfg["arxiv_min_cocited"] else "학회 미게재·공통 인용 부족"
@@ -615,7 +631,9 @@ def _authors(meta: dict) -> str:
 
 
 def header_line(meta: dict, venue: dict, cocited: int, sources: int, checked: date) -> str:
-    grade = "학회 미게재" if venue["status"] == "arxiv_only" else venue_grades.label(venue["row"])
+    row = venue["row"]
+    grade = ("학회 미게재" if venue["status"] == "arxiv_only"
+             else f"JCR Q1({row['checked'][:7]} 확인)" if row and row.get("grade") == "JCR" else venue_grades.label(row))
     cites = (f"인용 {meta['citationCount']:,}회({meta.get('count_source') or 'S2'}, {checked.isoformat()} 기준)"
              if isinstance(meta.get("citationCount"), int) else "")
     parts = [f"{venue['shown']} · {meta.get('year') or '연도 미상'}년", grade, cites, f"최근 에이전트 논문 {sources}편 중 {cocited}편이 인용"]
@@ -750,7 +768,7 @@ def build_batch(theme_id: str, cfg: dict, base: Path, *, db_path: Path, runner: 
         if pid in seen or any(k in seen for k in keys):
             dropped.append((meta.get("title") or pid, "이미 실었거나 보낸 논문"))
             continue
-        venue = resolve_venue(meta)
+        venue = resolve_venue(meta, cfg["jcr_q1"])
         reason = eligible(meta, venue, counts.get(pid, 0), cfg)
         if reason is None and not (meta.get("abstract") or "").strip():
             reason = "초록 없음"
@@ -762,8 +780,9 @@ def build_batch(theme_id: str, cfg: dict, base: Path, *, db_path: Path, runner: 
     if paper_ids is None and len(chosen) < MIN_ITEMS:
         return {"theme": theme["name"], "items": [], "dropped": dropped, "sources": sources, "short": len(chosen)}
     items = []
+    limit = int(theme.get("papers") or cfg["papers_per_batch"])      # 회차마다 편수를 따로 둘 수 있다(메모리 7편, 2026-11-30 사용자 결정)
     for pid, meta, venue in chosen:
-        if len(items) >= cfg["papers_per_batch"]:
+        if len(items) >= limit:
             break
         path = pages_dir / f"{pid}.json"
         key = cache_key(meta["abstract"], cfg, theme["name"])

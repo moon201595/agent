@@ -8650,6 +8650,16 @@ Microsoft PowerPoint COM 읽기 전용 열기/1920×1080 렌더28장/텍스트 �
       429 는 2·6초 재시도. NeurIPS 공식 논문집 이름("Advances in Neural Information Processing Systems")을 별칭으로 추가(SWE-agent). 고친 뒤 6개 회차 5·4·5·4·3·5편 통과.
       11/30 발송 드라이런(메일 없이, 사본 장부): 두 주소에 5편 묶음 생성·수락 기록 정상.
 
+283. **기초 논문 리뷰에 JCR Q1 학술지 기준 추가 — 근거·확인일이 붙은 학술지만** (2026-11-29, 사용자 지시 · Claude).
+    - 영향 범위 실측: 공통 인용 5편 이상·2023년 이후인데 학술지라서 빠진 에이전트 관련 논문은 Lost in the Middle(TACL, 11)·LLM 에이전트 서베이(Frontiers of
+      Computer Science, 7)·메모리 서베이(ACM TOIS, 5)·Voyager(TMLR, 로봇 쪽 보류) 정도다. 에이전트 베이스 논문은 대부분 학회 논문이라 이 기준이 더하는 것은 적다.
+    - JCR 은 유료라 공개 근거로만: TACL — MIT Press 의 2024 JCR 발표(언어학 분야 1위), ACM TOIS — ACM 의 2025 JCR 발표(Computer Science, Information Systems
+      10/258, 2024 발표 37/249). Frontiers of Computer Science 는 출판사가 JCR IF 4.6 만 밝히고 Q1 은 집계 사이트에만 있어 넣지 않았다(확인 필요). TMLR 은 JCR 미등재.
+    - 구현: 설정 `jcr_q1`(이름·별칭·근거·확인일, 근거나 확인일이 없으면 설정 거부) → 정규화 이름 **정확 일치**만 등급(학술지는 꼬리만 같은 다른 이름이 많다),
+      메일 머리는 "JCR Q1(2026-11 확인)". 두 논문은 메모리 회차의 예비(앞 5편 중 빠지는 것이 있을 때)로 넣었다. 시험 1개·변이 4개 모두 잡음, 전체 2172 통과.
+    - 2026-11-30 사용자 결정: 두 편을 본 목록으로 — 회차별 편수 `papers` 를 두고 메모리 회차를 7편으로(메모리 서베이를 맨 앞에 두어 개관부터: 서베이 → MemGPT →
+      Generative Agents → A-MEM → LongMemEval → LoCoMo → Lost in the Middle). 같은 날 1회차(추론과 행동 5편) 첫 발송 — 두 주소 모두 수락.
+
 ## 9. 폐기된 것
 
 `~/agents-retired` — 파이프라인을 직접 오케스트레이션하던 초기 구현. `pipeline.py` 가 ①~⑤ 를 `for` 루프로 돌리는 구조였고, 이는 "오케스트레이션 코드를 쓰지 않는다"는 설계와 정면으로 어긋났다.
