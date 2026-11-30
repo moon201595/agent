@@ -28,6 +28,10 @@ _SIDE_EVENTS = re.compile(r"\b(workshops?|demo(nstration)?s?|student|companion|t
 _PUBLISHER = re.compile(r"\b(ieee/cvf|ieee/acm|ieee/rsj|ieee/ifip|acm/ieee|acm sig\w+|ieee|acm|siam|usenix)\b", re.I)
 
 
+def norm(name: str) -> str:
+    return _norm(name)
+
+
 def _norm(name: str) -> str:
     text = name.lower().replace("&amp;", "&")
     text = re.sub(r"\bproceedings of\b|\bthe\b|\bannual\b|\b(19|20)\d{2}\b|\b\d+(st|nd|rd|th)\b", " ", text)
