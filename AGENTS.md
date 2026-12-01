@@ -127,7 +127,8 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
   링크·라이선스·버전은 Python 이 API 값으로만 쓴다 — 모델 출력 스키마에 그 칸이 없다. 과업 목록(`tasks.json`)은 검색 키워드와 섞지 않는다(PROGRESS §271).
 - `base_review.py`(격주 에이전트 기초 논문 리뷰, 2026-11-29 — 옛 '우리팀' 프로필 `team_ai_advance` 가 `schedule='base_review'` 로 받는다) ·
   `venue_grades.py`(게재처 → 정보과학회 2024 S·A, 원문 `reference/kiise_2024_venues.json`). 에이전트 메일 논문의 S2 참고문헌으로 공통 인용을 세고,
-  Claude(구독 CLI)가 1쪽 정리를 쓰면 Python 이 초록과 대조한다. 연구실 과제 설명·주제·발송일·JCR Q1 학술지 목록(`jcr_q1`, 근거·확인일 필수)은
+  Claude(구독 CLI)가 1쪽 정리를 쓰면 Python 이 초록과 대조한다. 정리의 "본문에서 확인할 것" 찾을 곳은 그 논문 arXiv HTML 목차의 절 제목만 쓴다
+  (`fetch_sections` — 절 제목만 모델에 넣고 본문은 안 넣는다, 리다이렉트는 홉마다 arXiv 호스트 검사, conftest 가 `_http_text` 를 막는다, 2026-12-01). 연구실 과제 설명·주제·발송일·JCR Q1 학술지 목록(`jcr_q1`, 근거·확인일 필수)은
   `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
   `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
   (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
