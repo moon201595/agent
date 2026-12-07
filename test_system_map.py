@@ -161,3 +161,12 @@ def test_ops_running_scan_has_no_end():
                                                     "=== 2026-11-11T20:00:00Z 시작 (pid 2) ===\n작업 중\n", encoding="utf-8")
         ops = m._ops(root)
     assert ops["daily_ended"] is False and "daily_exit" not in ops and ops["daily_start"] == "2026-11-12 05:00 KST"
+
+
+def test_overview_edges_point_to_blocks():
+    """처음 화면의 전체 흐름 화살표가 없는 상자를 가리키거나, 같은 상자를 잇거나, 종류가 틀리면 실패한다."""
+    ids = {b["id"] for b in m.BLOCKS}
+    assert m.EDGES
+    for a, b, text, kind in m.EDGES:
+        assert a in ids and b in ids and a != b and text and kind in {"main", "back"}, (a, b)
+
