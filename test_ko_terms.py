@@ -178,3 +178,33 @@ def test_cli_prompt_arguments_never_start_with_a_dash(monkeypatch):
         # 프롬프트 자리를 직접 본다 — claude 는 -p 바로 뒤, codex exec 는 마지막 인자(Codex 검토: 긴 스키마 인자만 보면 -p 값을 바꿔도 통과했다).
         prompt = argv[argv.index("-p") + 1] if argv[1:2] == ["-p"] else argv[-1]
         assert len(prompt) > 80 and not prompt.lstrip().startswith("-"), argv[:3]
+
+
+# 2026-12-03 사용자: 기초 용어(에이전트·메모리·런타임)에 괄호 풀이를 붙이지 말 것. 아래가 실패하면 — 맨 낱말의 풀이가 남거나(_drop_gloss 를
+# _fix_plain 에서 빼면), 근거 표지·영어 괄호까지 지우거나([]·한글 조건을 없애면), 프롬프트 규칙 줄에서 목록이 빠진 것이다.
+@pytest.mark.parametrize("src, want", [
+    ("에이전트(목표를 받아 여러 단계의 작업을 수행하는 시스템)가 긴 작업을 이어 간다.", "에이전트가 긴 작업을 이어 간다."),
+    ("필요한 정보는 메모리(과거 정보를 저장해 다시 쓰는 장치)에 남긴다.", "필요한 정보는 메모리에 남긴다."),
+    ("오늘 논문은 런타임 (실행 중인 시점)에 검사한다.", "오늘 논문은 런타임에 검사한다."),
+    ("이 하네스(모델에 도구를 연결하고 실행을 관리하는 프로그램)는", "이 하네스는"),
+    ("KARD라는 로봇 조작 하네스(모델에 도구를 연결하는 프로그램)다.", "KARD라는 로봇 조작 하네스다."),   # 12/3 실제 서술
+    ("다시 쓸 수 있도록 메모리(이전 경험을 저장해 다시 쓰는 구조)에", "다시 쓸 수 있도록 메모리에"),          # 11/29 실제 서술
+    ("<p>에이전트(목표를 받아 일하는 시스템)는</p>", "<p>에이전트는</p>"),
+])
+def test_basic_terms_lose_their_gloss(src, want):
+    assert ko_terms.fix(src) == want
+
+
+@pytest.mark.parametrize("src", [
+    "메모리(KV cache)를 줄인다.",
+    "에이전트 [P1:A](근거)",
+    "VLA(카메라 영상과 지시를 받아 동작을 내는 모델)를 쓴다.",
+])
+def test_gloss_kept_for_other_terms_and_tags(src):
+    assert ko_terms.fix(src) == src
+
+
+def test_prompt_rule_names_the_no_gloss_terms():
+    for word in ("에이전트", "메모리", "런타임", "하네스"):
+        assert word in ko_terms.NO_GLOSS
+    assert "기초 용어 에이전트·메모리·런타임·하네스에는 괄호 풀이를 붙이지 않는다" in ko_terms.PROMPT_RULE

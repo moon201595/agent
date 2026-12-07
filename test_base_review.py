@@ -37,7 +37,7 @@ def _page(**over):
                            {"claim": "모방학습보다 성공률이 높았다.", "quote": "it outperforms imitation and reinforcement learning methods",
                             "ask": "비교 조건의 예시 수는 같았는가?", "where": []}],
             "difference": "행동과 추론을 한 흐름으로 묶었다. " * 3, "questions": ["가정은?", "한계는?", "우리 과제에 옮길 때 걸림돌은?"],
-            "glossary": [{"term": "환각", "plain": "모델이 사실이 아닌 것을 말하는 것"}, {"term": "에이전트", "plain": "스스로 행동하는 프로그램"}]}
+            "glossary": [{"term": "환각", "plain": "모델이 사실이 아닌 것을 말하는 것"}, {"term": "관찰", "plain": "행동한 뒤 환경에서 돌려받는 정보"}]}
     page.update(over)
     return page
 
@@ -660,6 +660,17 @@ def test_glossary_terms_must_be_used_in_the_page_body():
     inner = br.check_page(_page(paper_uses="coverage를 봤다.", glossary=[{"term": "RAG", "plain": "검색 보강"}, {"term": "환각", "plain": "지어냄"}]),
                           ABSTRACT, NAMES)
     assert any("'RAG'" in p for p in inner)
+
+
+
+def test_glossary_rejects_basic_terms():
+    """기초 용어(에이전트·메모리)를 용어 풀이로 고른 정리를 통과시키거나, 합성어('에피소드 메모리')까지 막으면 실패한다(2026-12-03 사용자 결정)."""
+    basic = br.check_page(_page(paper_uses="에이전트가 메모리를 쓴다.", glossary=[{"term": "메모리", "plain": "저장 장치"}, {"term": "환각", "plain": "지어냄"}]),
+                          ABSTRACT, NAMES)
+    assert any("기초 용어" in p and "'메모리'" in p for p in basic)
+    compound = br.check_page(_page(paper_uses="에피소드 메모리를 쓴다.", glossary=[{"term": "에피소드 메모리", "plain": "경험 저장"}, {"term": "환각", "plain": "지어냄"}]),
+                             ABSTRACT, NAMES)
+    assert not any("기초 용어" in p for p in compound)
 
 
 @pytest.mark.parametrize("raw,want", [
