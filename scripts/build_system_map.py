@@ -3,7 +3,8 @@
 연구동향 모니터링 에이전트가 무엇으로 이루어졌고, 논문 한 편·반응 하나·주간 조정·참고 자료가 어느 상자를 지나가며,
 어디에 LLM 이 들어가고 어디가 결정적 코드인지를 한 화면에 보인다(2026-11-15, 제조 AI 구조도 방식을 이 저장소에 맞춰 다시 씀).
 
-- 사람이 적는 것: 계층·상자의 문구·상태·흐름(아래 LAYERS·BLOCKS·SCENARIOS). 흐름의 점선은 설명용이지 실제 호출 추적이 아니다.
+- 사람이 적는 것: 계층·상자의 문구·상태·흐름(아래 LAYERS·BLOCKS·SCENARIOS)·처음 화면의 전체 흐름 화살표(EDGES, 2026-11-16).
+  화살표는 설명용이지 실제 호출 추적이 아니다.
 - 만들 때 코드에서 읽는 것: 파일 줄 수·대표 함수 시작 줄(AST)·관련 시험 파일(import 검색)·LLM 호출 모듈(호출 모양 검색)·커밋과
   커밋 안 된 파일의 해시·최근 운영 기록(아침 실행 로그·참고 자료 상태). 화면을 열 때 다시 읽지는 않는다 — 생성 시점 값이다.
 - test_system_map.py 가 ① 모든 운영 모듈이 어느 상자에든 있는지 ② 가리키는 파일·함수가 있는지 ③ LLM 표시가 코드와 맞는지
@@ -266,6 +267,39 @@ SCENARIOS = [
     ]},
 ]
 
+# 전체 흐름 — 화면을 처음 열면 이 화살표들이 번호와 함께 그려진다(2026-11-16 사용자 요청, 제조 엔진 구조도와 같은 방식).
+# (출발, 도착, 설명, 종류) — main: 일이 가는 방향, back: 되돌아오는 반응·적용. 설명용이다 — 실제 호출 추적이 아니다.
+EDGES = [
+    ("chain", "orch", "근무일 05:00, 락을 잡고 고정 순서로 프로필을 돈다", "main"),
+    ("x_react", "react", "어제 누른 반응을 가져온다", "main"),
+    ("react", "weight", "Python 규칙으로 가중치를 움직인다", "main"),
+    ("weight", "prof", "revision 으로 저장 — 오늘 순위에 반영", "main"),
+    ("orch", "search", "프로필마다 지난 실행 이후 새 논문만 찾는다", "main"),
+    ("x_arxiv", "search", "새 프리프린트", "main"),
+    ("x_s2", "search", "arXiv 밖 논문", "main"),
+    ("search", "select", "합치고 튜플 순위로 카드를 고른다", "main"),
+    ("select", "full", "본문을 받는다(실패하면 초록으로)", "main"),
+    ("full", "summ", "요약한다", "main"),
+    ("summ", "x_api", "Gemini 우선·Groq 대체", "main"),
+    ("summ", "verify", "요약의 숫자를 근거 문장에서 글자 그대로 찾는다", "main"),
+    ("summ", "repro", "공식 코드를 찾아 격리 컨테이너에서 돌린다", "main"),
+    ("verify", "front", "표에서 성능을 읽어 관측으로 남긴다", "main"),
+    ("front", "story", "연구 흐름을 구조(JSON)로 쓰고 Python 이 검증", "main"),
+    ("story", "digest", "흐름·카드로 메일 본문을 짠다", "main"),
+    ("digest", "audit", "SMTP 직전 링크를 다시 본다", "main"),
+    ("audit", "send", "수신자마다 보낸다", "main"),
+    ("send", "x_mail", "메일", "main"),
+    ("send", "prof", "보낸 논문을 '보여 줌'으로 기록", "main"),
+    ("send", "hub", "보낸 회차를 공유 연구 지식 폴더로", "main"),
+    ("hub", "hubprop", "과제 상태로 과업 후보 · 사용 기록 집계", "main"),
+    ("hubprop", "x_cli", "Claude 가 과업 후보 제안", "main"),
+    ("hubprop", "acol", "사람이 고른 후보만 과업 목록으로", "back"),
+    ("x_mail", "x_react", "카드의 반응 버튼을 누른다", "back"),
+    ("prof", "weekly", "그 주 첫 근무일: 7일 반응·관측으로 근거 브리프", "main"),
+    ("weekly", "x_cli", "Claude 제안 → Codex 판정", "main"),
+    ("weekly", "prof", "Python 검증을 통과한 변경만 적용", "back"),
+]
+
 # 모델을 부르는 모듈을 코드에서 찾는 모양 — 구조도 표시와 시험이 같은 기준을 쓴다.
 LLM_CALL_RE = re.compile(r"\b(?:summarize_engine|se)\.(?:call_gemini|call_groq|complete|translate_ko|summarize_abstract|_post_gemini|_post_groq)\("
                          r"|narrative_engine\.generate\(|HeadlessRunner\(|_run_agent\(|\"codex\", \"exec\"|which\(\"claude\""
@@ -466,7 +500,7 @@ def facts() -> dict:
 
 def definition() -> dict:
     return {"status": STATUS, "layers": LAYERS, "blocks": BLOCKS,
-            "scenarios": [{"id": s["id"], "name": s["name"], "steps": [{"name": n, "blocks": b, "text": t} for n, b, t in s["steps"]]}
+            "edges": [{"from": a, "to": b, "text": t, "kind": k} for a, b, t, k in EDGES], "scenarios": [{"id": s["id"], "name": s["name"], "steps": [{"name": n, "blocks": b, "text": t} for n, b, t in s["steps"]]}
                           for s in SCENARIOS]}
 
 
@@ -474,14 +508,14 @@ STYLE = r"""
 :root{
   /* 계층으로 쌓은 판 위의 상자. 왼쪽 큰 그림, 오른쪽 흐름·설명. 색은 계층마다 하나, 상태는 모양(꽉 참·테두리·빗금·점선)으로 */
   --bg:#f3f4f1; --panel:#ffffff; --panel2:#eceee8; --ink:#1d2421; --muted:#5c6660; --line:#d6dad2; --accent:#2f6f5e;
-  --llm:#8a3fb8; --watch:#c27a12; --hatch:rgba(0,0,0,.38); --halo:#ffffff;
+  --llm:#8a3fb8; --watch:#c27a12; --back:#c2417a; --hatch:rgba(0,0,0,.38); --halo:#ffffff;
   --f-body:"IBM Plex Sans KR","Noto Sans KR","Malgun Gothic",system-ui,sans-serif;
   --f-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#121614;--panel:#1a201d;--panel2:#222a26;--ink:#e3e8e4;--muted:#9aa59f;
-  --line:#2f3833;--accent:#7cc4ad;--llm:#c58af0;--watch:#e8a33c;--hatch:rgba(255,255,255,.34);--halo:#121614;color-scheme:dark}}
+  --line:#2f3833;--accent:#7cc4ad;--llm:#c58af0;--watch:#e8a33c;--back:#ff8fc0;--hatch:rgba(255,255,255,.34);--halo:#121614;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#121614;--panel:#1a201d;--panel2:#222a26;--ink:#e3e8e4;--muted:#9aa59f;--line:#2f3833;--accent:#7cc4ad;
-  --llm:#c58af0;--watch:#e8a33c;--hatch:rgba(255,255,255,.34);--halo:#121614;color-scheme:dark}
+  --llm:#c58af0;--watch:#e8a33c;--back:#ff8fc0;--hatch:rgba(255,255,255,.34);--halo:#121614;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body)}
 .page{padding-block:18px 32px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));max-width:1800px;margin:0 auto}
@@ -534,21 +568,26 @@ td.st{white-space:nowrap} details{margin-top:16px} summary{cursor:pointer;color:
 .bs{font-size:11px;fill:var(--muted);font-family:var(--f-mono);paint-order:stroke;stroke:var(--halo);stroke-width:3px}
 .blk{cursor:pointer} .blk.dim{opacity:.14} .blk:hover .bn,.blk.sel .bn{font-weight:700}
 .blk.sel .ring{opacity:1} .ring{opacity:0;fill:none;stroke:var(--ink);stroke-width:2}
-.path{fill:none;stroke:var(--ink);stroke-width:2;stroke-dasharray:6 6;opacity:.85;pointer-events:none;animation:run 1.2s linear infinite}
-@keyframes run{to{stroke-dashoffset:-24}} @media (prefers-reduced-motion:reduce){.path{animation:none}}
+.arr{fill:none;stroke-width:2.2} .arr.main{stroke:var(--ink);opacity:.55} .arr.back{stroke:var(--back);opacity:.75;stroke-dasharray:7 5}
+.arr.flow{stroke:var(--accent);opacity:.95;stroke-width:2.6} .arr.faint{opacity:.2}
+.num circle{stroke:var(--panel);stroke-width:1.5} .num text{font-size:10.5px;font-weight:700;fill:#fff} .num.inv text{fill:var(--panel)}
+.step.edge{cursor:default} .step.edge .no{color:var(--accent)} .step.edge.back .no{color:var(--back)}
+.legend{display:block;margin-top:4px} .legend svg{display:inline;vertical-align:middle;min-width:0;width:auto}
 @media (max-width:1100px){.wrap{grid-template-columns:minmax(0,1fr)}.side{position:static;max-height:none}.meta{text-align:left}}
 """
 
 BODY = r"""
 <div class="page">
 <header><div><h1>연구동향 모니터링 에이전트 구조도</h1>
-<div class="sub">매일 새 논문을 찾아 읽고 메일로 보내며, 메일에 남긴 반응을 따라 관심 분야를 스스로 조정한다. 상자를 누르면 설명·파일·관련 시험이 나오고, 오른쪽 흐름의 단계를 누르면 그 단계가 지나가는 상자가 켜진다.</div></div>
+<div class="sub">매일 새 논문을 찾아 읽고 메일로 보내며, 메일에 남긴 반응을 따라 관심 분야를 스스로 조정한다. '전체 흐름 화살표'를 누르면 일반적인 전체 흐름이 번호 화살표로 나온다. 상자를 누르면 설명·파일·관련 시험이 나오고, 오른쪽에서 흐름을 고르면 그 길이 번호 화살표로 나온다.</div></div>
 <div class="meta" id="meta"></div></header>
 <div class="ops" id="ops"></div>
 <div class="bar" id="bar"><input id="q" type="search" placeholder="찾기: 이름·설명·파일" aria-label="상자 찾기"></div>
 <div class="wrap"><div class="stage" id="stage"></div>
 <aside class="side"><div class="card"><h2>흐름</h2><div class="scns" id="scns"></div><div id="flow"></div>
-<div class="steptext" id="steptext"></div><div class="caveat">점선은 설명용 경로다. 실제 호출 추적이 아니다.</div></div>
+<div class="steptext" id="steptext"></div><div class="caveat">화살표는 설명용 경로다. 실제 호출 추적이 아니다.
+<span class="legend"><svg width="30" height="10"><line x1="2" y1="5" x2="28" y2="5" stroke="currentColor" stroke-width="2"/></svg> 일이 가는 방향 &nbsp;
+<span style="color:var(--back)"><svg width="30" height="10"><line x1="2" y1="5" x2="28" y2="5" stroke="currentColor" stroke-width="2" stroke-dasharray="6 4"/></svg> 되돌아오는 반응·적용</span></span></div></div>
 <div class="card" id="detail"><h2>선택한 상자</h2><div class="lay">왼쪽 그림에서 상자를 누르세요.</div></div></aside></div>
 <details><summary>목록으로 보기 (계층·상태·파일)</summary><div class="card tbl"><table id="list"></table></div></details>
 </div>
@@ -571,7 +610,12 @@ el("rect",{width:2.4,height:6,fill:"var(--hatch)"},pat);
 const P=(l,x,y)=>[OX+(x-y)*A, origin[l]+(x+y)*Bv];
 const pts=a=>a.map(p=>p.map(v=>v.toFixed(1)).join(",")).join(" ");
 function shade(hex,k){const n=parseInt(hex.slice(1),16),c=[n>>16,n>>8&255,n&255].map(v=>Math.round(k<0?v*(1+k):v+(255-v)*k));return `rgb(${c.join(",")})`}
-const gPlanes=el("g",{},svg), gPath=el("g",{},svg), gBlocks=el("g",{},svg);
+for(const [id,col] of [["ah-main","var(--ink)"],["ah-back","var(--back)"],["ah-flow","var(--accent)"]]){
+  const m=el("marker",{id,viewBox:"0 0 10 10",refX:8.5,refY:5,markerWidth:7,markerHeight:7,orient:"auto-start-reverse",markerUnits:"userSpaceOnUse"},defs);
+  el("path",{d:"M0,0 L10,5 L0,10 z",fill:col},m);
+}
+// 화살표·번호 층은 클릭을 받지 않는다 — 상자 위를 지나는 선이 상자 클릭을 가로채면 안 된다. 설명은 오른쪽 목록에 있다.
+const gPlanes=el("g",{"pointer-events":"none"},svg), gBlocks=el("g",{},svg), gArrows=el("g",{"pointer-events":"none"},svg), gNums=el("g",{"pointer-events":"none"},svg);
 for(const l of DEF.layers){
   const R=depth(l), c=[P(l.id,0,0),P(l.id,COLS,0),P(l.id,COLS,R),P(l.id,0,R)];
   el("polygon",{points:pts(c),fill:l.color,"fill-opacity":.08,stroke:l.color,"stroke-opacity":.7,"stroke-width":1.4},gPlanes);
@@ -599,18 +643,48 @@ for(const l of DEF.layers){
 }
 document.getElementById("stage").appendChild(svg);
 const blocks=Object.fromEntries(DEF.blocks.map(b=>[b.id,b])), layerOf=Object.fromEntries(DEF.layers.map(l=>[l.id,l]));
-let filter=null, scn=0, step=null, query="";
+// 전체 흐름 화살표는 처음에 끈다 — 들어가자마자 화살표가 다 깔려 있으면 상자가 안 보인다(2026-11-16 사용자 요청). '전체 흐름 화살표' 단추로 켠다.
+let filter=null, scn=null, step=null, query="", overview=false;
 const hay=b=>[b.name,b.does,b.takes,b.gives,b.note,b.step,...b.files,...b.funcs].join(" ").toLowerCase();
+// ── 화살표 ──
+function arrow(a,b,cls,bend){
+  const p=pos[a], q=pos[b]; if(!p||!q||a===b) return null;
+  const dx=q[0]-p[0], dy=q[1]-p[1], L=Math.hypot(dx,dy)||1, ux=dx/L, uy=dy/L, s=15;
+  const x1=p[0]+ux*s, y1=p[1]+uy*s, x2=q[0]-ux*s, y2=q[1]-uy*s, k=Math.min(60,L*.18)*(bend||1);
+  const mx=(x1+x2)/2-uy*k, my=(y1+y2)/2+ux*k, kind=cls.split(" ")[1]||"main";
+  el("path",{d:`M${x1.toFixed(1)},${y1.toFixed(1)} Q${mx.toFixed(1)},${my.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`,class:cls,"marker-end":`url(#ah-${kind})`,"data-a":a,"data-b":b},gArrows);
+  const t=.36, u=1-t;  // 번호는 화살표 앞쪽(출발 가까이)에
+  return [u*u*x1+2*u*t*mx+t*t*x2, u*u*y1+2*u*t*my+t*t*y2];
+}
+// 번호 글자색: 진한 잉크색 원 위에서는 판 색으로(어두운 화면에서도 읽히게)
+function num(xy,n,col){if(!xy) return; const g=el("g",{class:"num"+(col==="var(--ink)"?" inv":"")},gNums); el("circle",{cx:xy[0],cy:xy[1],r:9,fill:col},g); el("text",{x:xy[0],y:xy[1]+3.6,"text-anchor":"middle"},g).textContent=n;}
 function apply(){
-  const S=DEF.scenarios[scn], inStep=b=>step==null||S.steps[step].blocks.includes(b.id);
-  const on=b=>inStep(b)&&(filter==null||(filter==="llm"?b.llm:b.status===filter))&&(!query||hay(b).includes(query));
-  document.querySelectorAll(".blk").forEach(g=>g.classList.toggle("dim",!on(blocks[g.dataset.id])));
-  gPath.innerHTML=""; if(step!=null){const p=S.steps[step].blocks.map(id=>pos[id]); if(p.length>1) el("polyline",{class:"path",points:pts(p)},gPath);}
-  document.querySelectorAll("#bar .chip[data-f]").forEach(c=>c.setAttribute("aria-pressed",String(c.dataset.f===String(filter))));
-  document.querySelectorAll(".scn").forEach((c,i)=>c.setAttribute("aria-pressed",String(i===scn)));
+  gArrows.innerHTML=""; gNums.innerHTML="";
+  const visible=id=>(filter==null||(filter==="llm"?blocks[id].llm:blocks[id].status===filter))&&(!query||hay(blocks[id]).includes(query));
+  const link=(a,b,cls,col,n,bend)=>{if(!visible(a)||!visible(b)) return; const m=arrow(a,b,cls,bend); if(n!=null) num(m,n,col);};
+  let lit=null;
   const fl=document.getElementById("flow"); fl.innerHTML="";
-  S.steps.forEach((s,i)=>{const b=h("button",{class:"step",type:"button","aria-pressed":String(i===step)},`<span class="no">${String(i+1).padStart(2,"0")}</span><span>${esc(s.name)}</span>`);b.addEventListener("click",()=>{step=step===i?null:i;apply()});fl.appendChild(b)});
-  document.getElementById("steptext").textContent=step==null?"단계를 누르면 그 단계가 지나가는 상자가 켜집니다.":S.steps[step].text;
+  if(scn==null){
+    if(overview) DEF.edges.forEach((e,i)=>{link(e.from,e.to,"arr "+e.kind,e.kind==="back"?"var(--back)":"var(--ink)",i+1,e.kind==="back"?-1.3:1);
+      fl.appendChild(h("div",{class:"step edge"+(e.kind==="back"?" back":"")},`<span class="no">${String(i+1).padStart(2,"0")}</span><span>${esc(blocks[e.from].name)} → ${esc(blocks[e.to].name)} <span class="n">· ${esc(e.text)}</span></span>`));});
+  } else {
+    const S=DEF.scenarios[scn];
+    if(step==null){lit=new Set(S.steps.flatMap(s=>s.blocks)); let prev=null;
+      S.steps.forEach((s,i)=>{const seq=s.blocks; if(!seq.length) return; if(prev&&prev!==seq[0]) link(prev,seq[0],"arr flow",null,null,1);
+        for(let j=0;j+1<seq.length;j++) link(seq[j],seq[j+1],"arr flow",null,null,1);
+        if(visible(seq[0])) num([pos[seq[0]][0]+18+(i%2)*6,pos[seq[0]][1]-16],i+1,"var(--accent)"); prev=seq[seq.length-1];});}
+    else {const s=S.steps[step], seq=s.blocks; lit=new Set(seq);
+      if(step>0){const pv=S.steps[step-1].blocks, a=pv[pv.length-1]; if(a&&a!==seq[0]) link(a,seq[0],"arr flow faint",null,null,1);}
+      for(let j=0;j+1<seq.length;j++) link(seq[j],seq[j+1],"arr flow",null,null,1);
+      if(visible(seq[0])) num([pos[seq[0]][0]+18,pos[seq[0]][1]-16],step+1,"var(--accent)");}
+    S.steps.forEach((s,i)=>{const b=h("button",{class:"step",type:"button","aria-pressed":String(i===step)},`<span class="no">${String(i+1).padStart(2,"0")}</span><span>${esc(s.name)}</span>`);b.addEventListener("click",()=>{step=step===i?null:i;apply()});fl.appendChild(b)});
+  }
+  const on=b=>(!lit||lit.has(b.id))&&visible(b.id);
+  document.querySelectorAll(".blk").forEach(g=>g.classList.toggle("dim",!on(blocks[g.dataset.id])));
+  document.querySelectorAll("#bar .chip[data-f]").forEach(c=>c.setAttribute("aria-pressed",String(c.dataset.f===String(filter))));
+  document.querySelectorAll(".scn").forEach(c=>c.setAttribute("aria-pressed",String(c.dataset.i===String(scn))));
+  document.getElementById("steptext").textContent=scn==null?(overview?"번호를 따라가면 하루 운영과 주간 조정의 일반적인 길이다.":"위 '전체 흐름 화살표' 단추를 누르면 일반적인 전체 흐름이 번호 화살표로 나온다. 흐름을 고르면 그 길만 나온다.")
+    :step==null?"단계를 누르면 그 단계가 지나가는 상자가 켜집니다. 번호는 단계 순서다.":DEF.scenarios[scn].steps[step].text;
 }
 function ghLink(f,line){const fi=FACTS.files[f]||{};if(!FACTS.github||!FACTS.commit_full||!fi.in_head)return "";
   return `${FACTS.github}/blob/${FACTS.commit_full}/${f}${line&&!fi.changed?`#L${line}`:""}`}
@@ -632,10 +706,15 @@ for(const [f,label] of [...Object.entries(ST),["llm","LLM 이 들어가는 자�
   const c=h("button",{class:"chip","data-f":f,"aria-pressed":"false",type:"button"},`<i class="dot ${f}"></i>${esc(label)} <span class="n">${count(f)}</span>`);
   c.addEventListener("click",()=>{filter=filter===f?null:f;apply()}); bar.appendChild(c);
 }
-const reset=h("button",{class:"chip",type:"button"},"전체 보기"); reset.addEventListener("click",()=>{filter=null;step=null;query="";document.getElementById("q").value="";apply()}); bar.appendChild(reset);
+const tog=h("button",{class:"chip",type:"button","aria-pressed":"false",id:"tog-overview"},"전체 흐름 화살표");
+function setOverview(v){overview=v; tog.setAttribute("aria-pressed",String(v));}
+tog.addEventListener("click",()=>{setOverview(!overview); if(overview){scn=null;step=null;} apply()}); bar.appendChild(tog);
+const reset=h("button",{class:"chip",type:"button"},"전체 보기"); reset.addEventListener("click",()=>{filter=null;scn=null;step=null;query="";document.getElementById("q").value="";setOverview(false);apply()}); bar.appendChild(reset);
+// 밝게/어둡게 — 처음에는 시스템 설정을 따르고, 누르면 반대로 고정한다.
+const th=h("button",{class:"chip",type:"button"},"밝게 / 어둡게"); th.addEventListener("click",()=>{const r=document.documentElement, dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.theme=dark?"light":"dark"}); bar.appendChild(th);
 document.getElementById("q").addEventListener("input",e=>{query=e.target.value.trim().toLowerCase();apply()});
 const scns=document.getElementById("scns");
-DEF.scenarios.forEach((s,i)=>{const b=h("button",{class:"scn",type:"button","aria-pressed":"false"},esc(s.name));b.addEventListener("click",()=>{scn=i;step=null;apply()});scns.appendChild(b)});
+DEF.scenarios.forEach((s,i)=>{const b=h("button",{class:"scn",type:"button","aria-pressed":"false","data-i":String(i)},esc(s.name));b.addEventListener("click",()=>{scn=scn===i?null:i;step=null;setOverview(false);apply()});scns.appendChild(b)});
 const O=FACTS.ops||{}, op=(k,v,w)=>`<div class="op${w?" warn":""}"><b>${esc(k)}</b><span>${esc(v)}</span></div>`;
 const runs=O.daily_start||"기록 없음";
 const ex=!O.daily_ended?"끝 기록 없음(실행 중이거나 중단)":O.daily_exit===0?"정상 종료":O.daily_exit===2?"저하(소스 일부 실패)":`실패(exit ${O.daily_exit??"?"})`;
