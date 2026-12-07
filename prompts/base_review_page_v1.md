@@ -51,4 +51,4 @@
 - `difference`: 차별점 1문장 + 확보할 기술 1문장
 - `read_focus`: [{`claim`, `quote`, `ask`, `where`}] 정확히 2개 — `quote` 는 초록 원문 그대로, `where` 는 `sections` 의 절 제목 그대로
 - `questions`: 리뷰 질문 정확히 3개(각 한 문장) — `read_focus` 와 겹치지 않게, 모임에서 토론할 가정·한계·우리 과제 관점
-- `glossary`: [{`term`, `plain`}] 2~3개 — 본문에 쓴 낱말 중 비전공자가 막힐 것, 풀이는 한 줄
+- `glossary`: [{`term`, `plain`}] 2~3개 — 본문에 쓴 낱말 중 비전공자가 막힐 것, 풀이는 한 줄(에이전트·메모리·런타임·하네스 같은 기초 용어는 고르지 않는다)

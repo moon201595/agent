@@ -782,6 +782,9 @@ def check_page(page: Any, abstract: str, projects: list[str], sections: list[str
         parts = [_gloss_norm(x) for x in re.split(r"[()（）·/,]", g["term"]) if len(x.strip()) >= 2]
         if parts and not any(_gloss_found(x, body) for x in parts):
             problems.append(f"용어 풀이 '{g['term'][:30]}' 이 본문에 없음 — 본문에 쓴 낱말만 풀이")
+        # 기초 용어(에이전트·메모리·런타임)는 풀지 않는다 — 2026-12-03 사용자 결정, 목록은 ko_terms.NO_GLOSS 하나
+        if g["term"].strip() in ko_terms.NO_GLOSS:
+            problems.append(f"용어 풀이 '{g['term']}' 은 기초 용어라 풀이하지 않음 — 다른 낱말을 고를 것")
     size = _page_size(page)
     # 상한은 견본 실측으로 정했다 — 2,200~2,400자 정리가 메일 화면 그대로 A4 로 찍으니 5편이 11쪽이었다(2026-11-29).
     if not 900 <= size <= SIZE_MAX:
