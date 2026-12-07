@@ -107,6 +107,16 @@ def _no_real_base_review(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hub_proposals(monkeypatch):
+    """research-hub 과업 후보 제안(2026-12-07)은 Claude CLI 를 직접 부른다 — 다른 차단이 안 닿는다. 시험은 가짜 Runner 를 넘긴다."""
+    import hub_proposals
+
+    def refuse(*args, **kwargs):
+        raise ConnectionError("테스트에서 실제 과업 후보 모델 호출")
+    monkeypatch.setattr(hub_proposals, "_cli", refuse)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_external_scout(monkeypatch):
     """외부 정찰(2026-09-30)이 테스트에서 실제 Codex 웹검색·Claude·S2 를 부르지 않게 한다. 정찰 테스트는 가짜를 인자로 넘긴다."""
     import external_scout
