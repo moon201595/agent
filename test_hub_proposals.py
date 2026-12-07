@@ -584,3 +584,78 @@ def test_bare_domains_defanged(tmp_path):
     hp.propose(hub, data, FakeRunner({"proposals": [_item(why="참고 example.org 와 //cdn.example.net/x")]}), NOW)
     text = (hub / "proposals" / "2026-W50_p.md").read_text(encoding="utf-8")
     assert re.search(r"[A-Za-z0-9]\.[A-Za-z]{2,}\b", text.split("## 버린 후보")[0].split("- 기존 과업과 다른 점:")[1]) is None
+
+
+# ── 보낸 참고 자료 내보내기 · 저장소 사용 기록(2026-12-07) ─────────────────────
+
+def _asset(item_id: str, profile: str, task: str, name: str = "도구") -> dict:
+    return {"item_id": item_id, "profile_id": profile, "task_id": task, "topic": "주제", "name": name, "what": "무엇을 하는 저장소.",
+            "helps": "어디에 도움.", "status": "ready", "source": "collector", "added_at": "2026-12-01T00:00:00+00:00",
+            "checked_at": "2026-12-01", "facts": [], "refs": [{"label": "코드", "note": "", "url": f"https://github.com/{item_id[3:]}"}]}
+
+
+def _assets_setup(tmp_path: Path) -> tuple[Path, Path]:
+    hub, data = _setup(tmp_path)
+    ra = data / "research_assets"
+    items = [_asset("gh:a/sent-robot", "team_robot", "RB-12", "이름 [x](javascript:alert)"),
+             _asset("gh:a/sent-agent", "team_agent", "AG-07"),
+             _asset("gh:a/never-sent", "team_robot", "RB-12"),
+             _asset("hf-dataset:org/set", "team_robot", "RB-12")]
+    (ra / "items.json").write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+    sent = [{"profile_id": "team_robot", "item_id": "gh:a/sent-robot", "audience": "all", "day": "2026-12-01"},
+            {"profile_id": "team_robot", "item_id": "gh:a/sent-robot", "audience": "all", "day": "2026-12-03"},
+            {"profile_id": "team_agent", "item_id": "gh:a/sent-agent", "audience": "all", "day": "2026-12-02"},
+            {"profile_id": "team_robot", "item_id": "hf-dataset:org/set", "audience": "all", "day": "2026-12-04"},
+            {"profile_id": "team_agent", "item_id": "../../x", "audience": "all", "day": "2026-12-02"}]
+    (ra / "sent.jsonl").write_bytes(("\n".join(json.dumps(r) for r in sent) + "\n{깨진 줄\n").encode("utf-8") + b"\xff\xfe\n")
+    return hub, data
+
+
+def test_assets_export_only_sent_items_grouped_by_task(tmp_path):
+    """장부 대신 자료 목록 전체를 싣거나(안 보낸 자료가 나감), 과업으로 묶지 않거나, 처음 보낸 날을 늦은 날로 잡거나,
+    이름을 평문으로 바꾸지 않으면 실패한다."""
+    hub, data = _assets_setup(tmp_path)
+    assert hp.write_assets(hub, data) == ["team_agent", "team_robot"]
+    robot = (hub / "assets" / "team_robot.md").read_text(encoding="utf-8")
+    assert "### gh:a/sent-robot" in robot and "never-sent" not in robot and "sent-agent" not in robot
+    assert "### hf-dataset:org/set" in robot                # 수집기가 쓰는 HF 데이터셋 id 모양
+    assert "## RB\\-12 · 표식 검출" in robot or "## RB-12 · 표식 검출" in robot
+    assert "처음 보낸 날: 2026\\-12\\-01" in robot or "처음 보낸 날: 2026-12-01" in robot
+    assert "[x](javascript" not in robot and "\\[x\\]" in robot
+    assert "../../x" not in (hub / "assets" / "team_agent.md").read_text(encoding="utf-8")
+    assert hp.write_assets(hub, data) == []                  # 바뀐 것이 없으면 다시 안 쓴다
+
+
+def test_report_counts_asset_uses_by_ledger_task(tmp_path):
+    """저장소 기록을 논문 셈에 섞거나, 과업 칸을 기록의 task(잘못 적은 번호)로 세거나, 모양이 틀린 asset 을 받으면 실패한다."""
+    hub, data = _assets_setup(tmp_path)
+    uses = [{"date": "2026-12-08", "asset": "gh:a/sent-robot", "task": "RB-99", "kind": "적용", "where": "§17"},
+            {"date": "2026-12-08", "paper_key": "2612.1", "kind": "참고"},
+            {"date": "2026-12-08", "asset": "../../etc/passwd", "kind": "참고"}]
+    (hub / "projects" / "p" / "uses.jsonl").write_text("\n".join(json.dumps(u) for u in uses) + "\n", encoding="utf-8")
+    text = hp.usage_report(hub, data)
+    assert "- 기록 1건 — 참고 1 · 적용 0 · 기각 0 · 못 읽은 줄 1" in text
+    assert "- 참고 자료 저장소 기록 1건 — 참고 0 · 적용 1 · 기각 0" in text
+    row = next(line for line in text.splitlines() if "| 표식 검출 |" in line)
+    assert row.endswith("| 2 | 1 |")
+    agent = next(line for line in text.splitlines() if "| 실행 감독 |" in line)
+    assert agent.endswith("| 1 | 0 |")
+
+
+def test_report_commits_assets_with_report(tmp_path):
+    """assets/ 를 커밋 대상 모양에서 빼면 첫 실행 뒤에도 미커밋으로 남아 실패한다."""
+    hub, data = _assets_setup(tmp_path)
+    assert hp.write_report(hub, data)["commit"] == "커밋함"
+    left = subprocess.run(["git", "-C", str(hub), "status", "--porcelain", "--untracked-files=all", "--", "assets", "reports"],
+                          capture_output=True, text=True).stdout
+    assert left == ""
+    assert hp.write_report(hub, data)["commit"] == "커밋할 것 없음"
+
+
+def test_symlinked_sent_ledger_ignored(tmp_path):
+    """장부 심링크를 따라가면 폴더 밖 파일의 자료가 실려 실패한다."""
+    hub, data = _assets_setup(tmp_path)
+    real = tmp_path / "other.jsonl"
+    (data / "research_assets" / "sent.jsonl").rename(real)
+    (data / "research_assets" / "sent.jsonl").symlink_to(real)
+    assert hp.sent_assets(data) == {}
