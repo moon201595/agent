@@ -20,6 +20,8 @@ import os
 import random
 import re
 import sys
+from contextvars import ContextVar
+from functools import partial
 from pathlib import Path
 
 import httpx
@@ -112,7 +114,15 @@ GROQ_CHUNK_SIZE = GROQ_FALLBACK_CHARS
 # "정직하게 앞부분만 처리하고 상한에서 멈춘다"는 기존 원칙(무한 루프
 # 대신 상한 있는 예외 처리) 그대로라 시간을 더 늘리는 대신 이 상한을
 # 유지하기로 했다.
-GROQ_MAX_CHUNKS = 32
+#
+# 2026-12-08 상향 32 → 80(약 240,000자). 사용자 결정 — "원문의 80%만 사용 같은 거 그러지 말고 다 쓰게 해,
+# 용량은 늘리면 되잖아". 11/1~12/8 Groq 요약 20편 중 13편이 커버리지 1.0 미만이었다. 12편은 이 상한에 걸린 것이고
+# (가장 긴 원문 137,374자), 나머지 1편(2611.40547, 44,189자, 0.484)은 상한이 아니라 보충 청크의 긴 429 로 끊겼다.
+# 80청크면 12편 모두 계획 커버리지 1.0 이다(같은 날 저장 원문으로 확인). 대가는 시간이다 — 청크 간격은 헤더 실측 35~52초라 80청크면
+# 간격만 47~69분이다(같은 날 계산, 실제 긴 논문 한 편의 소요는 미실측). Groq 일일 토큰 한도는 미실측이고, 걸리면
+# 긴 429 대기 → 지금까지 만든 요약으로 마무리(ADDENDUM_MAX_WAIT)라 무한정 늘지는 않는다. Gemini 실패를 한 번 더
+# 재시도하게 바꿔(같은 날) 이 경로를 타는 논문 자체를 줄이는 쪽이 본 대책이다.
+GROQ_MAX_CHUNKS = 80
 # 2026-09-03 실측으로 이 값의 근거가 바뀌었다. 60.0 은 재본 적 없는 추정치였다
 # (llama-3.3-70b 시절 값을 gpt-oss-120b 로 바꾸면서 청크 **크기**만 다시 쟀다).
 # 논문 한 편이 19청크면 18분이라 전체 실행 시간의 절반을 이 상수가 정하고 있었다.
@@ -296,6 +306,12 @@ def build_prompt(chunk_text: str, template: str) -> str:
 # 19회, 원문 커버리지 48~85%, 18분)인 걸 생각하면 명백히 낫다.
 _GEMINI_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
 _gemini_model_cursor = 0
+_GEMINI_HTTP_TIMEOUT = 180.0
+_GEMINI_RETRY_TIMEOUT = 300.0
+# 실패한 청크의 재시도에만 timeout 을 적용하고, 동시에 도는 다른 호출과는 공유하지 않는다.
+_gemini_http_timeout: ContextVar[float] = ContextVar(
+    "gemini_http_timeout", default=_GEMINI_HTTP_TIMEOUT,
+)
 
 
 def _gemini_url(model: str) -> str:
@@ -340,7 +356,7 @@ async def _post_gemini_once(client: httpx.AsyncClient, prompt: str, key: str) ->
             _gemini_url(model),
             json={"contents": [{"parts": [{"text": prompt}]}]},
             headers={"x-goog-api-key": key},
-            timeout=180,
+            timeout=_gemini_http_timeout.get(),
         )
     except Exception:
         api_usage.record("gemini", "error")
@@ -717,13 +733,13 @@ async def _call_with_rate_limit_retry(coro_fn, label: str, max_wait: float | Non
 async def _summarize_chunked(
     client: httpx.AsyncClient, paper_text: str, template: str,
     call_single, call_addendum, chunk_size: int, max_chunks: int,
-    chunk_delay, label: str, on_progress=None,
+    chunk_delay, label: str, on_progress=None, *, retry_gemini: bool = False,
 ) -> tuple[str, float]:
     """첫 청크로 전체 템플릿을 채운 뒤, 남은 청크들로 "추가 결과·추가
     한계점"만 보충한다 — 긴 논문이라고 뒷부분을 조용히 안 보고 넘어가지
-    않는다. 청크 처리 중 하나가 실패하면 그 뒤는 포기하고 지금까지 만든
-    결과로 마무리한다(무한정 재시도하지 않음). Gemini·Groq 둘 다 이 함수를
-    쓴다 — 청크 크기·상한·간격만 엔진별로 다르게 준다(summarize() 참고).
+    않는다. 보충 청크가 실패하면 대체로 그때까지 만든 요약을 살린다.
+    Gemini 의 시간 초과와 언어 위반은 논문당 한 번 더 시도하고,
+    그래도 실패하면 Groq 폴백에 맡긴다.
 
     2026-08-06: 청크 경계를 원문 char 위치로 그냥 자르던 방식에서
     sentence_grounding.build_tagged_chunks 로 바꿨다 — 문장 단위로만 잘라
@@ -739,52 +755,72 @@ async def _summarize_chunked(
     그대로 멈춰 보였다("10분째 이 상태" 지적). batch_summarize.py가 이
     콜백으로 "지금 몇 번째 청크"를 progress 파일에 얹어 화면에 보여준다.
     """
-    chunks, _sentences = sentence_grounding.build_tagged_chunks(paper_text, chunk_size, max_chunks)
+    global _gemini_model_cursor
+    chunks, sentences = sentence_grounding.build_tagged_chunks(paper_text, chunk_size, max_chunks)
     if not chunks:
         chunks = [""]
-    # **실제로 본 청크만 센다**(2026-09-07, §8-70). 예전에는 커버리지를
-    # 저장 시점에 `coverage_ratio(원문, 엔진)` 으로 **다시 계산**했는데, 그
-    # 함수는 "이 설정이면 몇 문장을 덮나"라는 계획값이라 아래 break 로 중간에
-    # 포기한 경우에도 1.0 이 나왔다 — 재지 않은 값을 잰 값이라 부르고 있었다
-    # (규칙 8 위반). 소비한 청크는 이 루프만 안다. 그래서 여기서 센다.
-    consumed = [chunks[0]]
-    if on_progress:
-        on_progress(label, 1, len(chunks))
-    summary = await _call_with_rate_limit_retry(
-        lambda: call_single(client, chunks[0], template), label,
-    )
-    for chunk_num, chunk_text in enumerate(chunks[1:], start=2):
-        # chunk_delay 는 상수일 수도, "지금 얼마나 기다려야 하나"를 돌려주는
-        # 함수일 수도 있다. Groq 은 후자다 — 직전 응답 헤더가 알려준 회복
-        # 시간을 매 청크마다 다시 읽어야 프롬프트 길이가 달라져도 맞는다.
-        wait = chunk_delay() if callable(chunk_delay) else chunk_delay
-        if wait:
-            await asyncio.sleep(wait)
+    # 계획값은 중간에 포기한 청크도 포함하므로 성공한 청크만 소비로 센다.
+    consumed: list[str] = []
+    summary = ""
+    retried = False
+    for chunk_num, chunk_text in enumerate(chunks, start=1):
+        first = chunk_num == 1
+        if first:
+            request = partial(call_single, client, chunk_text, template)
+            chunk_label = label
+        else:
+            request = partial(call_addendum, client, chunk_text)
+            chunk_label = f"{label}(청크{chunk_num})"
+            # Groq 는 직전 헤더의 회복 시간을 읽어야 소비량 변화에 맞게 기다린다.
+            wait = chunk_delay() if callable(chunk_delay) else chunk_delay
+            if wait:
+                await asyncio.sleep(wait)
+
         if on_progress:
             on_progress(label, chunk_num, len(chunks))
         try:
-            # 보충 청크는 max_wait 를 건다(2026-08-31). 청크 1이 이미 템플릿
-            # 전체를 채운 **진짜 요약**을 만들었고, 여기부터는 "추가 결과·추가
-            # 한계점"을 덧붙이는 것뿐이다. 실측(2026-08-28): Groq 일일 한도가
-            # 소진된 상태에서 서버가 청크마다 20분 대기를 요구해, 부록을 붙이자고
-            # 논문 한 편에 3시간을 태웠다. 짧은 대기는 그대로 두고 "오늘은 끝났다"
-            # 수준의 요구가 오면 지금까지 만든 요약으로 마무리한다 — §8 미해결
-            # 14번의 (b)안("그날은 할 수 있는 만큼만 하고 넘어간다")의 최소 구현.
-            addendum = await _call_with_rate_limit_retry(
-                lambda: call_addendum(client, chunk_text), f"{label}(청크{chunk_num})",
-                max_wait=ADDENDUM_MAX_WAIT,
+            output = await _call_with_rate_limit_retry(
+                request, chunk_label, max_wait=None if first else ADDENDUM_MAX_WAIT,
             )
+            if retry_gemini:
+                lang_guard.require_korean(output, paper_text, chunk_label)
         except Exception as e:  # noqa: BLE001
-            print(f"  [경고] {label} 청크 {chunk_num} 처리 실패({e}) — 이 이후 구간은 건너뜀",
+            retryable = retry_gemini and isinstance(
+                e, (httpx.TimeoutException, lang_guard.NonKoreanOutput),
+            )
+            if not retryable:
+                if first:
+                    raise
+                # 보충 청크가 긴 429 대기를 요구받으면 이미 만든 요약을 살린다.
+                print(f"  [경고] {chunk_label} 처리 실패({type(e).__name__}: {e}) — 이 이후 구간은 건너뜀",
+                      file=sys.stderr)
+                break
+            if retried:
+                raise
+            # 성공한 청크는 다시 부르지 않는다. 논문당 공통 예산에서 한 번만 쓴다.
+            retried = True
+            timed_out = isinstance(e, httpx.TimeoutException)
+            timeout = _GEMINI_RETRY_TIMEOUT if timed_out else _GEMINI_HTTP_TIMEOUT
+            if not timed_out:
+                _gemini_model_cursor = (_gemini_model_cursor + 1) % len(_GEMINI_MODELS)
+            print(f"  [경고] {chunk_label} 실패({type(e).__name__}: {e}) — "
+                  f"{current_gemini_model()} 로 한 번 재시도 (상한 {timeout:.0f}초)",
                   file=sys.stderr)
-            break
-        # 응답을 받은 청크만 소비로 친다. 예외로 빠지면 이 줄에 못 온다.
-        # "추가 내용 없음"으로 답한 청크는 **본 것**이다 — 읽고 새 내용이
-        # 없다고 판단한 것이므로 안 본 구간과 구분해야 한다.
+            token = _gemini_http_timeout.set(timeout)
+            try:
+                # HTTP 단계별 상한과 별도로 키 순환을 포함한 재시도 전체를 제한한다.
+                async with asyncio.timeout(timeout):
+                    output = await request()
+                lang_guard.require_korean(output, paper_text, chunk_label)
+            finally:
+                _gemini_http_timeout.reset(token)
+        # "추가 내용 없음"도 그 청크를 읽은 결과이므로 커버리지에는 포함한다.
         consumed.append(chunk_text)
-        if _ADDENDUM_NO_CONTENT not in addendum:
-            summary += f"\n\n{addendum}"
-    return summary, _seen_ratio(consumed, _sentences)
+        if first:
+            summary = output
+        elif _ADDENDUM_NO_CONTENT not in output:
+            summary += f"\n\n{output}"
+    return summary, _seen_ratio(consumed, sentences)
 
 
 def _seen_ratio(consumed_chunks: list[str], sentences: list) -> float:
@@ -811,7 +847,7 @@ def planned_coverage_ratio(paper_text: str, engine_name: str) -> float:
     남긴다(summaries.coverage_kind).
 
     왜 필요한가(§8-25, 2026-08-31 실측): Groq 경로는 청크 상한
-    (GROQ_MAX_CHUNKS=32 × 3000자 ≈ 96,000자)에 걸리면 그 뒤를 통째로 안 본다.
+    (당시 GROQ_MAX_CHUNKS=32 × 3000자 ≈ 96,000자, 2026-12-08 에 80 으로 상향)에 걸리면 그 뒤를 통째로 안 본다.
     저장된 논문 12편 중 5편이 상한에 포화했고, 188,412자 논문은 원문의
     48.8% 만 보고 요약됐다. Gemini 는 30만자를 한 청크로 읽어 이 문제가 없다.
 
@@ -835,7 +871,7 @@ def planned_coverage_ratio(paper_text: str, engine_name: str) -> float:
 
 async def summarize(
     client: httpx.AsyncClient, paper_text: str, template: str, on_progress=None,
-) -> tuple[str, str]:
+) -> tuple[str, str, float]:
     """returns (summary_markdown, engine_name, coverage_ratio)
 
     coverage_ratio 는 **실제로 LLM 에 들어간 청크** 기준의 실측값이다
@@ -856,11 +892,12 @@ async def summarize(
         summary, coverage = await _summarize_chunked(
             client, paper_text, template, call_gemini, call_gemini_addendum,
             CHUNK_SIZE, MAX_CHUNKS, GEMINI_CHUNK_DELAY, "Gemini", on_progress,
+            retry_gemini=True,
         )
         lang_guard.require_korean(summary, paper_text, "Gemini(본문 요약)")
         return summary, "gemini", coverage
     except Exception as e:  # noqa: BLE001
-        print(f"  [경고] Gemini 실패({e}) → Groq로 전환", file=sys.stderr)
+        print(f"  [경고] Gemini 실패({type(e).__name__}: {e}) → Groq로 전환", file=sys.stderr)
     try:
         summary, coverage = await _summarize_chunked(
             client, paper_text, template, call_groq, call_groq_addendum,

@@ -33,9 +33,21 @@ def test_gemini_sees_everything_for_realistic_papers():
     assert engine.planned_coverage_ratio(_long_text(2000), "gemini") == 1.0
 
 
+def test_groq_covers_longest_recent_paper():
+    """2026-12-08 사용자 결정("다 쓰게 해") — 11/1~12/8 상한에 걸린 Groq 요약 중 가장 긴 원문(137,374자)보다
+    긴 논문도 끝까지 읽는다. 상한을 옛 32청크(96,000자)로 되돌리면 실패한다."""
+    text = _long_text(4500)
+    assert len(text) > 190_000
+    assert engine.planned_coverage_ratio(text, "groq") == 1.0
+
+
 def test_groq_truncates_long_papers():
-    """상한에 걸리면 뒤를 안 본다. 이게 §8-25 의 실체다."""
-    ratio = engine.planned_coverage_ratio(_long_text(4000), "groq")
+    """상한에 걸리면 뒤를 안 본다. 이게 §8-25 의 실체다.
+
+    문장 수는 상한(청크 크기 × 청크 수)에서 정한다 — 2026-12-08 상한을 32 → 80 청크로 올리자 고정 4000문장
+    (약 18만 자)이 상한 안에 들어와 이 시험이 뜻을 잃었다."""
+    cap_chars = engine.GROQ_CHUNK_SIZE * engine.GROQ_MAX_CHUNKS
+    ratio = engine.planned_coverage_ratio(_long_text(cap_chars // 20), "groq")
     assert 0.0 < ratio < 1.0
 
 
