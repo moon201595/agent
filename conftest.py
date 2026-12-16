@@ -120,6 +120,12 @@ def _no_real_base_review(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_research_hub(monkeypatch, tmp_path_factory):
+    """참고 자료 수집이 공유 폴더의 과업 단계 파일을 읽는다(2026-12-15) — 시험이 실제 ~/research-hub 를 읽지 않게 빈 임시 폴더로 돌린다."""
+    monkeypatch.setenv("RESEARCH_HUB_DIR", str(tmp_path_factory.mktemp("hub_isolated")))
+
+
+@pytest.fixture(autouse=True)
 def _no_real_hub_proposals(monkeypatch):
     """research-hub 과업 후보 제안(2026-12-07)은 Claude CLI 를 직접 부른다 — 다른 차단이 안 닿는다. 시험은 가짜 Runner 를 넘긴다."""
     import hub_proposals

@@ -16,6 +16,8 @@ from __future__ import annotations
 import ko_terms
 
 import argparse
+import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -437,8 +439,161 @@ def save_state(base: Path, state: dict) -> None:
     os.replace(tmp, base / STATE_FILE)
 
 
-def choose_tasks(tasks: list[Task], profile_id: str, state: dict, limit: int = MAX_TASKS_PER_PROFILE) -> list[Task]:
-    """가장 오래 안 모은(또는 안 시도한) 과업부터, 같으면 사용자가 "높음"으로 둔 과업(지금 핵심 과업 — RB-05·06)부터, 그다음 목록 순서.
+# ── 과업 단계(2026-12-15) ─────────────────────────────────────────────────────
+# 과업을 단계와 무관하게 돌아가며 뽑아, 끝났거나 먼 과업도 지금 과업과 같은 빈도로 자료를 받았다. 사용자 결정(12/15)으로 과업 정리를
+# 직접 개발하는 과제 세션에 맡겼다 — 세션이 공유 폴더 projects/<과제>/tasks_stage.json 에 과업별 단계 · 지금 찾는 것 · 새 과업을 쓰고,
+# 수집은 그 단계(지금 → 다음 → 모름 → 보류 → 끝남·범위밖)로 먼저 정렬한다. 파일이 없거나 깨졌으면 옛 순서 그대로다(메일은 나간다).
+STAGE_FILE = "tasks_stage.json"
+STAGE_RANK = {"지금": 0, "다음": 1, "보류": 3, "끝남": 4, "범위밖": 4}
+UNKNOWN_STAGE = 2
+_SAFE_PART = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def _hub_file(hub: Path, *parts: str) -> Path | None:
+    """심링크 · 이상한 경로 조각을 따라가지 않는다(hub_proposals._inside 와 같은 규칙)."""
+    path = hub
+    for part in parts:
+        if not (_SAFE_PART.fullmatch(part) or part in ("projects.json", STAGE_FILE)):
+            return None
+        path = path / part
+        if path.is_symlink():
+            return None
+    return path
+
+
+def _short(value: Any, limit: int) -> str | None:
+    return value.strip()[:limit] if isinstance(value, str) and value.strip() else None
+
+
+STAGE_MAX_BYTES = 256_000
+
+
+def _read_hub_json(path: Path | None) -> Any:
+    """일반 파일 · 크기 상한 안만 읽는다 — FIFO 는 읽기에서 멈추고 큰 파일은 수집 전체를 붙잡는다(Codex 검토 2026-12-15)."""
+    if path is None or not path.is_file() or path.stat().st_size > STAGE_MAX_BYTES:
+        raise ValueError
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    # JSON 이스케이프로 든 짝 없는 서로게이트("\ud800")는 파싱을 통과하고 선정 모델 CLI 에 넘길 때 UnicodeEncodeError 로 수집을 멈춘다(Codex 재검토 2026-12-15)
+    json.dumps(doc, ensure_ascii=False).encode("utf-8")
+    return doc
+
+
+def load_task_stages(hub: Path) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], str], list[Task]]:
+    """((프로필, 과업 번호) → 단계 순위, (프로필, 과업 번호) → 지금 찾는 것, 세션이 새로 적은 과업). 어떤 예외든 단계 없이 옛 순서로 돈다 —
+    문법만 맞고 모양이 틀린 projects.json 이 참고 자료 수집 전체를 멈췄다(Codex 검토 2026-12-15)."""
+    try:
+        return _load_task_stages(hub)
+    except Exception as error:   # noqa: BLE001 — 단계는 보조 신호다(규칙 6)
+        print(f"  [참고 자료] 과업 단계 읽기 실패({type(error).__name__}) — 옛 순서로")
+        return {}, {}, []
+
+
+def _load_task_stages(hub: Path) -> tuple[dict[tuple[str, str], int], dict[tuple[str, str], str], list[Task]]:
+    """한 과제 파일이라도 형식이 틀리면 그 파일 전체를 버린다 — 일부만 읽으면 틀린 줄이 조용히 빠져 단계가 어긋난다. 내용은 로그에 안 쓰고 개수만.
+    단계는 그 과제의 프로필에 속한 과업에만 준다(과업 번호가 프로필마다 따로라서, Codex 검토 2026-12-15).
+    새 과업 검색어는 사람 확인 없이 GitHub · HF 로 나가므로 과업 후보 경로(hub_proposals.check_item)와 같은 검사 — 영문 낱말 모양 ·
+    비공개 이름(과제 id · 저장소 이름 · private_terms.json) — 과 시크릿 모양 검사(agent_maintenance.secret_like)를 거친다.
+    모양이 틀린 검색어는 그것만 빼고, 비공개 이름 · 시크릿 모양이 든 새 과업 · 지금 찾는 것은 통째로 버리고 단계는 쓴다.
+    비공개 낱말 목록이 깨졌으면 새 과업 · 지금 찾는 것을 전부 버린다(빈 목록으로 보면 검사가 조용히 꺼진다)."""
+    import hub_proposals as hp
+    import research_hub as rh
+    from agent_maintenance import secret_like
+    if hub.is_symlink() or not (hub / "projects.json").exists():
+        return {}, {}, []
+    projects = _read_hub_json(_hub_file(hub, "projects.json"))["projects"]   # hub_proposals 가 같은 파일을 상한 없이 읽기 전에 먼저 검사한다
+    if not isinstance(projects, dict):
+        raise ValueError
+    try:
+        terms = hub / hp.PRIVATE_TERMS_FILE
+        if terms.is_symlink() or (terms.exists() and (not terms.is_file() or terms.stat().st_size > STAGE_MAX_BYTES)):
+            raise hp.ProposalError("비공개 낱말 목록 모양")   # FIFO 는 읽기에서 멈춘다 — 열기 전에 거른다
+        private_of: dict[str, list[str]] | None = {pid: pr.private for pid, pr in hp.load_projects(hub).items()}
+    except Exception:   # noqa: BLE001 — 목록을 못 읽으면 검사를 끄는 대신 새 과업 · 지금 찾는 것을 버린다
+        private_of = None
+    dropped = 0
+    ranks: dict[tuple[str, str], int] = {}
+    wants: dict[tuple[str, str], list[str]] = {}
+    new: list[Task] = []
+    for project, info in projects.items():
+        raw_profiles = info.get("profiles") if isinstance(info, dict) else None
+        profiles = [p for p in raw_profiles if rh.valid_profile(p)] if isinstance(raw_profiles, list) else []
+        path = _hub_file(hub, "projects", str(project), STAGE_FILE)
+        if not path or not path.exists() or not profiles:
+            continue
+        private = None if private_of is None else private_of.get(str(project))
+
+        def unsafe(*texts: str) -> bool:
+            return private is None or any(hp._mentions_private(t, private) or secret_like(t) for t in texts)
+        try:
+            doc = _read_hub_json(path)
+            if doc.get("project") != project:   # 다른 과제 파일을 잘못 옮긴 것 — 남의 과업 단계를 바꾸지 않게
+                raise ValueError
+            mine_ranks: dict[str, int] = {}
+            mine_wants: dict[str, str] = {}
+            mine_new: list[Task] = []
+            seen: set[str] = set()
+            for row in doc["tasks"]:
+                task_id = row["task_id"]
+                if not isinstance(task_id, str) or task_id in seen or not isinstance(row["mine"], bool) or row["stage"] not in STAGE_RANK:
+                    raise ValueError   # 같은 번호가 두 번이면 어느 단계가 맞는지 모른다
+                seen.add(task_id)
+                if row["mine"]:
+                    mine_ranks[task_id] = STAGE_RANK[row["stage"]]
+                    if want := _short(row.get("want"), 200):
+                        if unsafe(want):
+                            dropped += 1
+                        else:
+                            mine_wants[task_id] = want
+            for row in doc.get("new") or []:
+                title, needs = _short(row["title"], 120), _short(row["needs"], 400)
+                queries = [" ".join(q.split()) for q in row["queries"] if isinstance(q, str) and q.strip()][:6]
+                if not title or not needs or not queries or row["stage"] not in ("지금", "다음"):
+                    raise ValueError
+                # 번호는 과제 · 제목에서 — 같은 과업이면 주마다 같은 번호라 모은 날 · 시도일 기록이 이어진다
+                task_id = "NEW-" + hashlib.sha256(f"{project}\n{title}".encode("utf-8")).hexdigest()[:6]
+                if task_id in seen:
+                    raise ValueError
+                seen.add(task_id)
+                # 모양이 틀린 검색어(한국어 · 기호)는 그 검색어만 뺀다 — `pass^k` 하나로 지금 과업이 통째 빠졌다(12/15 실측). 비공개 이름 · 시크릿 모양은 과업째.
+                queries = [q for q in queries if hp._QUERY_RE.fullmatch(q)]
+                if not queries or unsafe(title, needs, *queries):
+                    dropped += 1
+                    continue
+                mine_new.append(Task(profile_id=profiles[0], task_id=task_id, title=title, needs=needs, queries=queries))
+                mine_ranks[task_id] = STAGE_RANK[row["stage"]]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            print("  [참고 자료] 과업 단계 파일 형식 오류 1개 — 그 과제는 옛 순서로")
+            continue
+        for task_id, rank in mine_ranks.items():
+            for profile in ([profiles[0]] if task_id.startswith("NEW-") else profiles):
+                key = (profile, task_id)
+                ranks[key] = min(rank, ranks.get(key, rank))
+        for task_id, want in mine_wants.items():
+            for profile in profiles:
+                wants.setdefault((profile, task_id), []).append(want)
+        new.extend(mine_new)
+    if ranks:
+        print(f"  [참고 자료] 과업 단계 {len(ranks)}개 · 새 과업 {len(new)}개 반영")
+    if dropped:
+        print(f"  [참고 자료] 새 과업 · 지금 찾는 것 {dropped}개 버림(검색어 모양 · 비공개 이름 · 시크릿 모양 · 비공개 낱말 목록 오류)")
+    return ranks, {k: " / ".join(v) for k, v in wants.items()}, new
+
+
+def apply_stages(tasks: list[Task], wants: dict[tuple[str, str], str], new: list[Task]) -> list[Task]:
+    """세션이 적은 '지금 찾는 것'을 과업 설명 뒤에 붙이고(자료 선정 모델이 지금 단계에 맞춰 고르게), 새 과업을 더한다. 번호가 겹치면 기존 것이 이긴다."""
+    have = {(t.profile_id, t.task_id) for t in tasks}
+    out = [dataclasses.replace(t, needs=f"{t.needs} (지금 찾는 것: {wants[(t.profile_id, t.task_id)]})")
+           if (t.profile_id, t.task_id) in wants else t for t in tasks]
+    for t in new:   # 다른 과제의 새 과업 번호가 우연히 같으면 먼저 온 것만(같은 과업이 두 자리를 먹지 않게)
+        if (t.profile_id, t.task_id) not in have:
+            have.add((t.profile_id, t.task_id))
+            out.append(t)
+    return out
+
+
+def choose_tasks(tasks: list[Task], profile_id: str, state: dict, limit: int = MAX_TASKS_PER_PROFILE,
+                 ranks: dict[tuple[str, str], int] | None = None) -> list[Task]:
+    """과제 세션이 적은 단계(지금 → 다음 → 단계 없음 → 보류 → 끝남·범위밖)가 먼저이고(2026-12-15), 같은 단계 안에서 가장 오래 안 모은(또는 안 시도한) 과업부터, 같으면 사용자가 "높음"으로 둔 과업(지금 핵심 과업 — RB-05·06)부터, 그다음 목록 순서.
     시도일(last_tried)도 본다 — 검색·선정이 실패한 과업은 모은 날이 안 바뀌어 매일 맨 앞에 서고 뒤 과업을 굶겼다(Codex 검토 2026-11-19)."""
     last = state.get("last_collected") or {}
     tried = state.get("last_tried") or {}
@@ -448,7 +603,8 @@ def choose_tasks(tasks: list[Task], profile_id: str, state: dict, limit: int = M
     def stamp(t: Task) -> str:
         key = f"{profile_id}:{t.task_id}"
         return max(last.get(key, ""), tried.get(key, ""))
-    own.sort(key=lambda t: (stamp(t), t.priority != "high", order[id(t)]))
+    # 단계가 먼저다(2026-12-15) — 같은 단계 안에서만 오래 안 모은 순 · "높음" 순. ranks 가 없으면 옛 순서와 같다.
+    own.sort(key=lambda t: ((ranks or {}).get((profile_id, t.task_id), UNKNOWN_STAGE), stamp(t), t.priority != "high", order[id(t)]))
     return own[:limit]
 
 
@@ -886,6 +1042,11 @@ def _run_locked(base: Path, config: dict, summary: dict, *, today: date, fetcher
     summary["topup"] = topup
     fetcher = fetcher or NetFetcher(budget)
     tasks = load_tasks(base)
+    ranks: dict[str, int] = {}
+    if tasks is not None:
+        import research_hub
+        ranks, wants, new = load_task_stages(research_hub.hub_dir())
+        tasks = apply_stages(tasks, wants, new)
     # 과업 목록이 없거나 깨졌으면 그 주를 끝난 것으로 적지 않는다 — 파일을 고치면 다음 근무일에 바로 돈다.
     failed = tasks is None
     for profile_id in profiles:
@@ -896,7 +1057,7 @@ def _run_locked(base: Path, config: dict, summary: dict, *, today: date, fetcher
             continue
         # Python 검증에서 거절한 후보는 저장소에 안 남아 다음 보충 때 같은 후보를 다시 검색·선정했다(Codex 검토 2026-11-19) — 상태에 기억한다.
         known = known_item_ids(base) | set(state.get("python_rejected") or [])
-        for task in choose_tasks(tasks or [], profile_id, state):
+        for task in choose_tasks(tasks or [], profile_id, state, ranks=ranks):
             if _out_of_time(budget):
                 print(f"  [참고 자료] {profile_id} {task.task_id} 시간 부족 — 남은 과업은 다음 근무일에")
                 failed = True

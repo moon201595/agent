@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -741,3 +742,147 @@ def test_pending_reviews_are_capped_per_run(tmp_path):
     runner = FakeRunner(review_error=True)
     rac.run(tmp_path, today=DAY, fetcher=FakeFetcher(), runner=runner)
     assert len(runner.review_payloads) == rac.PENDING_PER_RUN == 2
+
+
+# ── 과업 단계(2026-12-15) ─────────────────────────────────────────────────────
+
+def _hub(tmp_path, robot_doc=None, agent_doc=None):
+    hub = tmp_path / "hub"
+    for project in ("robot-task-agent", "agentic-ai"):
+        (hub / "projects" / project).mkdir(parents=True)
+    (hub / "projects.json").write_text(json.dumps({"projects": {
+        "robot-task-agent": {"profiles": ["team_robot", "team_agent"]}, "agentic-ai": {"profiles": ["team_agent"]}}}), encoding="utf-8")
+    for project, doc in (("robot-task-agent", robot_doc), ("agentic-ai", agent_doc)):
+        if doc is not None:
+            (hub / "projects" / project / "tasks_stage.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    return hub
+
+
+ROBOT_DOC = {"project": "robot-task-agent", "tasks": [
+    {"task_id": "RB-07", "mine": True, "stage": "끝남", "evidence": "§23", "want": ""},
+    {"task_id": "RB-09", "mine": True, "stage": "지금", "evidence": "§23", "want": "미끄러짐 감지 예제"},
+    {"task_id": "AG-09", "mine": True, "stage": "끝남"},
+    {"task_id": "AG-13", "mine": False, "stage": "범위밖", "evidence": "", "want": ""}],
+    "new": [{"title": "물리 시뮬레이션 쥐기 판정", "needs": "접촉 기반 쥐기 판정 코드", "queries": ["mujoco grasp detection"], "stage": "다음", "evidence": "§23"}]}
+AGENT_DOC = {"project": "agentic-ai", "tasks": [{"task_id": "AG-13", "mine": True, "stage": "지금", "evidence": "§33", "want": "반복 판단 분산"},
+                                                {"task_id": "AG-09", "mine": True, "stage": "다음"}]}
+R, A = "team_robot", "team_agent"
+
+
+def test_task_stages_order_tasks_and_carry_wants_and_new_tasks(tmp_path):
+    """세션이 쓴 단계로 지금 과업이 먼저 뽑혀야 한다. 이 시험이 지키는 것: 단계 순위(지금 < 다음 < 모름 < 끝남), 두 과제가 같은 과업을 mine 으로 적으면
+    더 이른 단계(min → max 면 실패), 단계는 그 과제 프로필에만(에이전트 과제의 AG-13 은 team_robot 에 안 감), 지금 찾는 것이 과업 설명에 붙음,
+    새 과업은 첫 프로필로 같은 번호를 매주 받음."""
+    hub = _hub(tmp_path, ROBOT_DOC, AGENT_DOC)
+    ranks, wants, new = rac.load_task_stages(hub)
+    assert ranks[(R, "RB-07")] == 4 and ranks[(R, "RB-09")] == 0 and ranks[(A, "AG-13")] == 0
+    assert ranks[(A, "AG-09")] == 1                       # 로봇 끝남(4) · 에이전트 다음(1) → 1
+    assert (R, "AG-13") not in ranks and ranks[(R, "AG-09")] == 4 and ranks[(A, "RB-09")] == 0   # 로봇 과제의 두 프로필 모두
+    assert wants == {(R, "RB-09"): "미끄러짐 감지 예제", (A, "RB-09"): "미끄러짐 감지 예제", (A, "AG-13"): "반복 판단 분산"}
+    assert len(new) == 1 and new[0].profile_id == R and new[0].task_id.startswith("NEW-")
+    assert rac.load_task_stages(hub)[2][0].task_id == new[0].task_id
+    assert ranks[(R, new[0].task_id)] == 1 and (A, new[0].task_id) not in ranks
+    base = [rac.Task(R, tid, tid, "설명", ["q"], priority="high" if tid == "RB-07" else "normal") for tid in ("RB-07", "RB-08", "RB-09")]
+    tasks = rac.apply_stages(base, wants, new)
+    assert tasks[2].needs == "설명 (지금 찾는 것: 미끄러짐 감지 예제)" and tasks[0].needs == "설명"
+    order = [t.task_id for t in rac.choose_tasks(tasks, R, {}, limit=4, ranks=ranks)]
+    assert order == ["RB-09", new[0].task_id, "RB-08", "RB-07"]
+    assert [t.task_id for t in rac.choose_tasks(base, R, {}, limit=3)] == ["RB-07", "RB-08", "RB-09"]   # 단계 없으면 옛 순서
+
+
+def test_broken_or_unsafe_stage_files_fall_back_to_old_order(tmp_path):
+    """틀린 파일 · 같은 번호 두 번 · 다른 과제 파일 · 심링크 · 큰 파일 · 모양이 틀린 projects.json 은 단계 없이(예외 없이) 옛 순서로."""
+    bad = {**ROBOT_DOC, "tasks": ROBOT_DOC["tasks"] + [{"task_id": "RB-10", "mine": True, "stage": "곧"}]}
+    only_agent = {(A, "AG-13"): 0, (A, "AG-09"): 1}
+    assert rac.load_task_stages(_hub(tmp_path / "a", bad, AGENT_DOC))[0] == only_agent   # 틀린 파일 전체를 버리고 다른 과제는 읽는다
+    dup = {**ROBOT_DOC, "tasks": ROBOT_DOC["tasks"] + [{"task_id": "RB-09", "mine": True, "stage": "끝남"}]}
+    assert rac.load_task_stages(_hub(tmp_path / "d", dup, AGENT_DOC))[0] == only_agent
+    dup_new = {**ROBOT_DOC, "new": ROBOT_DOC["new"] * 2}
+    assert rac.load_task_stages(_hub(tmp_path / "n", dup_new, AGENT_DOC))[0] == only_agent
+    assert rac.load_task_stages(_hub(tmp_path / "w", None, {**AGENT_DOC, "project": "robot-task-agent"})) == ({}, {}, [])
+    big = _hub(tmp_path / "big", None, AGENT_DOC)
+    (big / "projects" / "agentic-ai" / "tasks_stage.json").write_text(json.dumps({**AGENT_DOC, "pad": "x" * rac.STAGE_MAX_BYTES}), encoding="utf-8")
+    assert rac.load_task_stages(big) == ({}, {}, [])
+    hub = _hub(tmp_path / "b", None, None)
+    real = tmp_path / "elsewhere.json"
+    real.write_text(json.dumps(AGENT_DOC), encoding="utf-8")
+    (hub / "projects" / "agentic-ai" / "tasks_stage.json").symlink_to(real)
+    assert rac.load_task_stages(hub) == ({}, {}, [])                                       # 심링크는 따라가지 않는다
+    assert rac.load_task_stages(tmp_path / "none") == ({}, {}, [])
+    for shape in ({"projects": [1]}, {"projects": {"agentic-ai": {"profiles": 3}}}):
+        odd = _hub(tmp_path / f"s{len(str(shape))}", None, AGENT_DOC)
+        (odd / "projects.json").write_text(json.dumps(shape), encoding="utf-8")
+        assert rac.load_task_stages(odd) == ({}, {}, [])
+    (odd / "projects.json").write_bytes(b"\xff\xfe")
+    assert rac.load_task_stages(odd) == ({}, {}, [])
+
+
+def test_run_uses_stages_from_the_hub(tmp_path, monkeypatch):
+    """run() 이 공유 폴더 단계를 읽어 지금 과업부터 모아야 한다(수집 루프에 ranks 를 안 넘기면 실패)."""
+    _setup(tmp_path / "data", tasks={"team_robot": [
+        {"task_id": "RB-07", "title": "끝난 과업", "needs": "x", "queries": ["a"], "priority": "high"},
+        {"task_id": "RB-09", "title": "지금 과업", "needs": "y", "queries": ["b"]}]})
+    monkeypatch.setenv("RESEARCH_HUB_DIR", str(_hub(tmp_path, ROBOT_DOC, None)))
+    summary = rac.run(tmp_path / "data", today=DAY, fetcher=FakeFetcher(), runner=FakeRunner())
+    assert summary["profiles"]["team_robot"]["tasks"][0] == "RB-09"
+
+
+def test_stage_beats_rotation_and_mine_false_alone_gives_no_stage(tmp_path):
+    """단계가 수집 이력보다 먼저여야 한다(정렬 키 순서를 바꾸면 실패). mine:false 만 적힌 과업은 단계가 없어야 한다(mine 검사를 빼면 실패)."""
+    only_other = {"project": "robot-task-agent", "tasks": [{"task_id": "AG-15", "mine": False, "stage": "범위밖"}], "new": []}
+    assert rac.load_task_stages(_hub(tmp_path, only_other, None))[0] == {}
+    tasks = [rac.Task(R, tid, tid, "설명", ["q"]) for tid in ("RB-07", "RB-09")]
+    state = {"last_collected": {"team_robot:RB-07": "2026-12-01", "team_robot:RB-09": "2026-12-14"}}
+    assert [t.task_id for t in rac.choose_tasks(tasks, R, state, limit=1)] == ["RB-07"]
+    assert [t.task_id for t in rac.choose_tasks(tasks, R, state, limit=1, ranks={(R, "RB-07"): 4, (R, "RB-09"): 0})] == ["RB-09"]
+
+
+def test_new_task_queries_and_wants_pass_the_proposal_privacy_checks(tmp_path):
+    """새 과업 검색어는 사람 확인 없이 밖으로 나간다. 이 시험이 지키는 것: 모양이 틀린 검색어만 빼고, 과제 id · private_terms 낱말 · 시크릿 모양이 든
+    새 과업과 지금 찾는 것은 버리고 단계는 그대로 쓴다(검사를 빼면 실패), 비공개 낱말 목록이 깨졌으면 새 과업 · 지금 찾는 것을 전부 버린다."""
+    token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    doc = {"project": "robot-task-agent", "tasks": [
+        {"task_id": "RB-09", "mine": True, "stage": "지금", "want": "secretcell 예제"},
+        {"task_id": "RB-10", "mine": True, "stage": "지금", "want": f"토큰 {token}"},
+        {"task_id": "RB-08", "mine": True, "stage": "다음", "want": "접촉 판정 예제"}],
+        "new": [{"title": "한국어 검색어", "needs": "x", "queries": ["쥐기 판정"], "stage": "다음"},
+                {"title": "과제 이름", "needs": "robot-task-agent 쪽", "queries": ["grasp"], "stage": "다음"},
+                {"title": "비공개 낱말", "needs": "x", "queries": ["secretcell grasp"], "stage": "다음"},
+                {"title": "시크릿", "needs": "x", "queries": [token], "stage": "다음"},
+                {"title": "괜찮은 과업", "needs": "접촉 판정", "queries": ["mujoco  contact", "pass^k"], "stage": "지금"}]}
+    hub = _hub(tmp_path, doc, None)
+    (hub / "private_terms.json").write_text(json.dumps(["secretcell"]), encoding="utf-8")
+    ranks, wants, new = rac.load_task_stages(hub)
+    assert ranks[(R, "RB-09")] == 0 and ranks[(R, "RB-10")] == 0
+    assert set(wants.values()) == {"접촉 판정 예제"}
+    assert [(t.title, t.queries) for t in new] == [("괜찮은 과업", ["mujoco contact"])]
+    (hub / "private_terms.json").write_text("{깨짐", encoding="utf-8")
+    ranks, wants, new = rac.load_task_stages(hub)
+    assert ranks[(R, "RB-09")] == 0 and wants == {} and new == []
+
+
+def test_stage_reader_guards_files_read_before_its_own_checks(tmp_path):
+    """projects.json · private_terms.json 이 크면 hub_proposals 가 읽기 전에 거른다(순서를 되돌리면 실패), FIFO 비공개 목록은 열지 않고 새 과업만 버린다,
+    짝 없는 서로게이트가 든 파일은 형식 오류, 공유 폴더 루트 심링크는 단계 없음, 두 과제의 같은 새 과업 번호는 한 자리만."""
+    hub = _hub(tmp_path / "a", ROBOT_DOC, AGENT_DOC)
+    (hub / "projects.json").write_text(json.dumps({"projects": {"agentic-ai": {"profiles": [A]}}, "pad": "x" * rac.STAGE_MAX_BYTES}), encoding="utf-8")
+    import hub_proposals as hp
+    called = []
+    real = hp.load_projects
+    hp.load_projects = lambda h: called.append(h) or real(h)
+    try:
+        assert rac.load_task_stages(hub) == ({}, {}, []) and called == []
+    finally:
+        hp.load_projects = real
+    hub = _hub(tmp_path / "b", ROBOT_DOC, None)
+    os.mkfifo(hub / "private_terms.json")
+    ranks, wants, new = rac.load_task_stages(hub)
+    assert ranks[(R, "RB-09")] == 0 and wants == {} and new == []
+    hub = _hub(tmp_path / "c", None, AGENT_DOC)
+    (hub / "projects" / "agentic-ai" / "tasks_stage.json").write_text(
+        json.dumps(AGENT_DOC, ensure_ascii=False).replace("반복 판단 분산", "\\ud800"), encoding="utf-8")
+    assert rac.load_task_stages(hub) == ({}, {}, [])
+    (tmp_path / "link").symlink_to(_hub(tmp_path / "d", ROBOT_DOC, AGENT_DOC))
+    assert rac.load_task_stages(tmp_path / "link") == ({}, {}, [])
+    twin = [rac.Task(R, "NEW-abcdef", "하나", "x", ["q"]), rac.Task(R, "NEW-abcdef", "둘", "y", ["q"])]
+    assert [t.title for t in rac.apply_stages([], {}, twin)] == ["하나"]
