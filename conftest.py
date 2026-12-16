@@ -24,6 +24,19 @@ def _no_real_feedback_config(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_gemini_retry_wait(monkeypatch):
+    """Gemini 재시도 앞의 대기(15·30·60초, 2026-12-08)를 테스트에서는 실제로 잠들지 않게 한다. 실패를 흉내 내는 요약 테스트가
+    재시도마다 잠들어 한 파일이 300초를 넘겼다. 대기 **값**은 덮지 않는다 — 값이 0 으로 바뀌는 회귀를 시험이 잡아야 한다
+    (Codex 검토). 혼잡 상태 표지도 테스트마다 초기화한다 — 앞 테스트의 실패가 뒤 테스트의 재시도 횟수를 바꾸면 안 된다."""
+    import summarize_engine as engine
+
+    async def no_sleep(seconds):
+        return None
+    monkeypatch.setattr(engine, "_retry_sleep", no_sleep)
+    monkeypatch.setattr(engine, "_gemini_degraded", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_shadow_search(monkeypatch):
     """주간 에이전트가 적용 직전에 격리 검색(shadow_search)을 부른다(2026-09-17). 테스트가 실제 arXiv·S2 를 치면 안 된다 —
     검색 함수를 덮으면 그 아래를 가짜로 대는 다른 테스트가 깨지므로(첫 시도에서 74개), **호출 지점**(`agent_maintenance.shadow_of`)만 끈다.

@@ -99,7 +99,7 @@ def test_non_korean_output_retries_on_the_next_model(retry_output, expected):
     assert asyncio.run(_summarize(handler)) == (result, expected, 1.0)
     first, second = engine._GEMINI_MODELS
     assert [model for model, _ in calls] == (
-        [first, second, "groq"] if expected == "groq" else [first, second]
+        [first, second, first, second, "groq"] if expected == "groq" else [first, second]
     )
     assert calls[0][1] == calls[1][1]
 
@@ -117,7 +117,7 @@ def test_repeated_empty_timeout_logs_exception_types(capsys):
         raise httpx.ConnectTimeout("")
 
     assert asyncio.run(_summarize(handler)) == ("대체 요약", "groq", 1.0)
-    assert hosts == ["generativelanguage.googleapis.com"] * 2 + ["api.groq.com"]
+    assert hosts == ["generativelanguage.googleapis.com"] * (1 + engine._GEMINI_RETRIES) + ["api.groq.com"]
     stderr = capsys.readouterr().err
     assert "Gemini 실패(ReadTimeout:" in stderr
     assert "Gemini 실패(ConnectTimeout: ) → Groq로 전환" in stderr
@@ -139,7 +139,7 @@ def test_gemini_retry_has_elapsed_time_cap(monkeypatch, capsys):
         return _gemini_response("상한 뒤 도착한 요약")
 
     assert asyncio.run(_summarize(handler)) == ("상한 경과 뒤 대체 요약", "groq", 1.0)
-    assert gemini_calls == 2
+    assert gemini_calls == 1 + engine._GEMINI_RETRIES
     assert "Gemini 실패(TimeoutError:" in capsys.readouterr().err
 
 
@@ -176,8 +176,12 @@ def test_gemini_shares_one_retry_across_chunks_and_failure_types(monkeypatch):
             raise httpx.ReadTimeout("")
         return _gemini_response("첫 청크" if len(hosts) == 2 else _FOREIGN)
 
-    assert asyncio.run(_summarize(handler)) == ("대체 요약", "groq", 1.0)
-    assert hosts == ["generativelanguage.googleapis.com"] * 3 + ["api.groq.com"]
+    # 첫 청크 시간 초과(재시도 1) → 첫 청크 성공 → 둘째 청크 언어 위반 3번(재시도 2·3, 예산 소진) → 첫 청크 요약을 살림.
+    # 청크마다 예산을 새로 주면 둘째 청크가 3번 더 불려 Gemini 가 6번이 된다.
+    summary, engine_name, coverage = asyncio.run(_summarize(handler))
+    assert (summary, engine_name) == ("첫 청크", "gemini")
+    assert 0 < coverage < 1
+    assert hosts == ["generativelanguage.googleapis.com"] * 5
 
 
 def test_groq_long_429_returns_existing_summary(monkeypatch):
@@ -202,3 +206,127 @@ def test_groq_long_429_returns_existing_summary(monkeypatch):
     assert [req.url.host for req in requests] == ["generativelanguage.googleapis.com", "api.groq.com", "api.groq.com"]
     addendum = json.loads(requests[-1].content)["messages"][-1]["content"]
     assert "[S0002] Their analysis" in addendum
+
+
+def test_gemini_retries_three_times_with_growing_waits(monkeypatch):
+    """재시도 횟수를 1로 되돌리거나 재시도 앞 대기를 빼거나 순서를 바꾸면 실패한다(2026-12-08 사용자 결정 — Groq 보다 Gemini 재시도)."""
+    waits = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(engine, "_retry_sleep", fake_sleep)
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        assert request.url.host == "generativelanguage.googleapis.com"
+        calls += 1
+        if calls <= 3:
+            raise httpx.ReadTimeout("")
+        return _gemini_response("세 번 끊긴 뒤 성공한 요약")
+
+    assert asyncio.run(_summarize(handler)) == ("세 번 끊긴 뒤 성공한 요약", "gemini", 1.0)
+    assert calls == 4
+    assert waits == [15.0, 30.0, 60.0]
+
+
+def test_gemini_retries_server_error_but_not_client_error():
+    """5xx 를 재시도 대상에서 빼거나 4xx(키·요청 오류)까지 재시도하면 실패한다."""
+    def run(status):
+        hosts = []
+
+        def handler(request):
+            hosts.append(request.url.host)
+            if request.url.host == "api.groq.com":
+                return _groq_response("대체 요약")
+            if len(hosts) == 1:
+                return httpx.Response(status, json={"error": {"message": "x"}})
+            return _gemini_response("재시도로 받은 요약")
+
+        return asyncio.run(_summarize(handler)), hosts
+
+    gemini = "generativelanguage.googleapis.com"
+    result, hosts = run(500)
+    assert result == ("재시도로 받은 요약", "gemini", 1.0)
+    assert hosts == [gemini, gemini]
+    result, hosts = run(400)
+    assert result == ("대체 요약", "groq", 1.0)
+    assert hosts == [gemini, "api.groq.com"]
+
+
+def test_gemini_retries_connection_errors_not_only_timeouts():
+    """재시도 대상을 시간 초과로만 좁히면 실패한다 — 연결이 끊긴 빈 메시지 실패가 30건이었다(2026-12-08 로그)."""
+    calls = 0
+
+    def handler(request):
+        nonlocal calls
+        assert request.url.host == "generativelanguage.googleapis.com"
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadError("")
+        return _gemini_response("끊긴 뒤 받은 요약")
+
+    assert asyncio.run(_summarize(handler)) == ("끊긴 뒤 받은 요약", "gemini", 1.0)
+    assert calls == 2
+
+
+def test_addendum_retry_exhaustion_keeps_first_chunk_summary(monkeypatch):
+    """보충 청크가 끝내 실패할 때 첫 청크 요약을 버리고 Groq 로 넘기면 실패한다(fff4ec0 이전 동작 보존)."""
+    monkeypatch.setattr(engine, "CHUNK_SIZE", 45)
+    monkeypatch.setattr(engine, "GEMINI_CHUNK_DELAY", 0)
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if request.url.host == "api.groq.com":
+            return _groq_response("대체 요약")
+        if len(hosts) == 1:
+            return _gemini_response("첫 청크 요약")
+        return httpx.Response(500, json={"error": {"message": "x"}})
+
+    summary, engine_name, coverage = asyncio.run(_summarize(handler))
+    assert (summary, engine_name) == ("첫 청크 요약", "gemini")
+    assert 0 < coverage < 1
+    assert "api.groq.com" not in hosts
+
+
+def test_after_exhausted_paper_next_paper_retries_once_until_gemini_recovers():
+    """혼잡 표지를 빼면(다음 논문도 3회) 또는 성공 뒤에 풀지 않으면 실패한다."""
+    gemini = "generativelanguage.googleapis.com"
+
+    def failing(hosts):
+        def handler(request):
+            hosts.append(request.url.host)
+            if request.url.host == "api.groq.com":
+                return _groq_response("대체 요약")
+            raise httpx.ReadTimeout("")
+        return handler
+
+    first, second = [], []
+    asyncio.run(_summarize(failing(first)))
+    assert first.count(gemini) == 1 + engine._GEMINI_RETRIES
+    asyncio.run(_summarize(failing(second)))
+    assert second.count(gemini) == 2  # 상수에서 읽지 않는다 — 상수를 3 으로 되돌리는 회귀를 잡아야 한다
+
+    recovered = []
+
+    def ok(request):
+        recovered.append(request.url.host)
+        return _gemini_response("회복한 요약")
+    asyncio.run(_summarize(ok))
+    assert engine._gemini_degraded is False
+
+
+def test_gemini_does_not_retry_non_5xx_status():
+    """5xx 범위를 '500 이상'으로 넓히면 실패한다."""
+    hosts = []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if request.url.host == "api.groq.com":
+            return _groq_response("대체 요약")
+        return httpx.Response(600, json={})
+
+    asyncio.run(_summarize(handler))
+    assert hosts == ["generativelanguage.googleapis.com", "api.groq.com"]

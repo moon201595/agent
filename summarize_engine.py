@@ -308,6 +308,20 @@ _GEMINI_MODELS = ("gemini-flash-latest", "gemini-flash-lite-latest")
 _gemini_model_cursor = 0
 _GEMINI_HTTP_TIMEOUT = 180.0
 _GEMINI_RETRY_TIMEOUT = 300.0
+# 논문당 Gemini 재시도 횟수와 그 앞의 대기(2026-12-08, 1 → 3). 로그 실측: Groq 로 넘어간 실패 중 30건이
+# "gemini 1(error:1)" — 첫 호출 하나가 응답 없이 끊기고 재시도 없이 바로 Groq 로 갔다. 실패는 같은 아침에 몰려
+# 났고(혼잡 시간대), 같은 기간 Gemini 429 는 5건뿐이라 한도는 여유가 있다. 곧바로 다시 부르면 같은 혼잡에 또
+# 걸리므로 간격을 늘려 가며 부른다. 최악의 추가 시간은 3×300초 + 105초 ≈ 17분이다 — Groq 대체 경로(청크 간격
+# 35~52초 × 청크 수, 긴 논문 30분 이상)보다 짧거나 비슷하고, 성공하면 원문 전체를 한 번에 읽는다.
+_GEMINI_RETRIES = 3
+_GEMINI_RETRY_WAITS = (15.0, 30.0, 60.0)
+# 혼잡이 길게 이어진 아침에는 논문마다 17분씩 쓰게 된다(Codex 검토, 같은 날). 한 논문이 재시도를 다 쓰고도 실패하면
+# 이 프로세스의 다음 논문부터는 Gemini 가 한 번 성공할 때까지 재시도를 1회로 줄인다. 프로필 예산(2,400초)은 새 논문을
+# 시작할 때만 보므로 논문 하나의 상한을 여기서 좁히는 것이 실제 방어다.
+_GEMINI_DEGRADED_RETRIES = 1
+_gemini_degraded = False
+# 재시도 앞 대기. 시험이 실제로 잠들지 않게 conftest 가 이 이름만 덮는다 — 대기 값(_GEMINI_RETRY_WAITS)은 그대로 둔다.
+_retry_sleep = asyncio.sleep
 # 실패한 청크의 재시도에만 timeout 을 적용하고, 동시에 도는 다른 호출과는 공유하지 않는다.
 _gemini_http_timeout: ContextVar[float] = ContextVar(
     "gemini_http_timeout", default=_GEMINI_HTTP_TIMEOUT,
@@ -755,14 +769,16 @@ async def _summarize_chunked(
     그대로 멈춰 보였다("10분째 이 상태" 지적). batch_summarize.py가 이
     콜백으로 "지금 몇 번째 청크"를 progress 파일에 얹어 화면에 보여준다.
     """
-    global _gemini_model_cursor
+    global _gemini_model_cursor, _gemini_degraded
     chunks, sentences = sentence_grounding.build_tagged_chunks(paper_text, chunk_size, max_chunks)
     if not chunks:
         chunks = [""]
     # 계획값은 중간에 포기한 청크도 포함하므로 성공한 청크만 소비로 센다.
     consumed: list[str] = []
     summary = ""
-    retried = False
+    retries_used = 0  # 논문당 공통 예산 — 청크·실패 종류가 바뀌어도 새로 주지 않는다.
+    retry_budget = _GEMINI_DEGRADED_RETRIES if _gemini_degraded else _GEMINI_RETRIES
+    stop = False
     for chunk_num, chunk_text in enumerate(chunks, start=1):
         first = chunk_num == 1
         if first:
@@ -778,42 +794,59 @@ async def _summarize_chunked(
 
         if on_progress:
             on_progress(label, chunk_num, len(chunks))
-        try:
-            output = await _call_with_rate_limit_retry(
-                request, chunk_label, max_wait=None if first else ADDENDUM_MAX_WAIT,
-            )
-            if retry_gemini:
-                lang_guard.require_korean(output, paper_text, chunk_label)
-        except Exception as e:  # noqa: BLE001
-            retryable = retry_gemini and isinstance(
-                e, (httpx.TimeoutException, lang_guard.NonKoreanOutput),
-            )
-            if not retryable:
-                if first:
-                    raise
-                # 보충 청크가 긴 429 대기를 요구받으면 이미 만든 요약을 살린다.
-                print(f"  [경고] {chunk_label} 처리 실패({type(e).__name__}: {e}) — 이 이후 구간은 건너뜀",
-                      file=sys.stderr)
-                break
-            if retried:
-                raise
-            # 성공한 청크는 다시 부르지 않는다. 논문당 공통 예산에서 한 번만 쓴다.
-            retried = True
-            timed_out = isinstance(e, httpx.TimeoutException)
-            timeout = _GEMINI_RETRY_TIMEOUT if timed_out else _GEMINI_HTTP_TIMEOUT
-            if not timed_out:
-                _gemini_model_cursor = (_gemini_model_cursor + 1) % len(_GEMINI_MODELS)
-            print(f"  [경고] {chunk_label} 실패({type(e).__name__}: {e}) — "
-                  f"{current_gemini_model()} 로 한 번 재시도 (상한 {timeout:.0f}초)",
-                  file=sys.stderr)
-            token = _gemini_http_timeout.set(timeout)
+        timeout: float | None = None  # None 이면 첫 시도(일반 경로), 값이 있으면 재시도 상한
+        while True:
             try:
-                # HTTP 단계별 상한과 별도로 키 순환을 포함한 재시도 전체를 제한한다.
-                async with asyncio.timeout(timeout):
-                    output = await request()
-                lang_guard.require_korean(output, paper_text, chunk_label)
-            finally:
-                _gemini_http_timeout.reset(token)
+                if timeout is None:
+                    output = await _call_with_rate_limit_retry(
+                        request, chunk_label, max_wait=None if first else ADDENDUM_MAX_WAIT,
+                    )
+                else:
+                    token = _gemini_http_timeout.set(timeout)
+                    try:
+                        # HTTP 단계별 상한과 별도로 키 순환을 포함한 재시도 전체를 제한한다.
+                        async with asyncio.timeout(timeout):
+                            output = await request()
+                    finally:
+                        _gemini_http_timeout.reset(token)
+                if retry_gemini:
+                    lang_guard.require_korean(output, paper_text, chunk_label)
+                break
+            except Exception as e:  # noqa: BLE001
+                if not (retry_gemini and _gemini_retryable(e)):
+                    if first:
+                        raise
+                    # 보충 청크가 긴 429 대기를 요구받으면 이미 만든 요약을 살린다.
+                    print(f"  [경고] {chunk_label} 처리 실패({type(e).__name__}: {e}) — 이 이후 구간은 건너뜀",
+                          file=sys.stderr)
+                    stop = True
+                    break
+                if retries_used >= retry_budget:
+                    _gemini_degraded = True
+                    if first:
+                        raise
+                    # 보충 청크만 끝내 실패했다 — 첫 청크가 이미 템플릿 전체를 채웠으므로 그 요약과 실측 커버리지를
+                    # 돌려준다(fff4ec0 이전 동작). Groq 로 넘기면 첫 청크부터 다시 읽고, Groq 마저 실패하면 다 잃는다.
+                    print(f"  [경고] {chunk_label} 재시도 소진({type(e).__name__}: {e}) — 이 이후 구간은 건너뜀",
+                          file=sys.stderr)
+                    stop = True
+                    break
+                # 성공한 청크는 다시 부르지 않는다. 실패한 청크만 다시 부른다.
+                wait = _GEMINI_RETRY_WAITS[min(retries_used, len(_GEMINI_RETRY_WAITS) - 1)]
+                retries_used += 1
+                timed_out = isinstance(e, (httpx.TimeoutException, TimeoutError))
+                timeout = _GEMINI_RETRY_TIMEOUT if timed_out else _GEMINI_HTTP_TIMEOUT
+                if isinstance(e, lang_guard.NonKoreanOutput):
+                    _gemini_model_cursor = (_gemini_model_cursor + 1) % len(_GEMINI_MODELS)
+                print(f"  [경고] {chunk_label} 실패({type(e).__name__}: {e}) — {wait:.0f}초 뒤 "
+                      f"{current_gemini_model()} 로 재시도 {retries_used}/{retry_budget} (상한 {timeout:.0f}초)",
+                      file=sys.stderr)
+                if wait:
+                    await _retry_sleep(wait)
+        if stop:
+            break
+        if retry_gemini:
+            _gemini_degraded = False  # 한 번이라도 받았으면 혼잡이 풀린 것으로 본다
         # "추가 내용 없음"도 그 청크를 읽은 결과이므로 커버리지에는 포함한다.
         consumed.append(chunk_text)
         if first:
@@ -821,6 +854,14 @@ async def _summarize_chunked(
         elif _ADDENDUM_NO_CONTENT not in output:
             summary += f"\n\n{output}"
     return summary, _seen_ratio(consumed, sentences)
+
+
+def _gemini_retryable(e: Exception) -> bool:
+    """Gemini 쪽 일시 장애로 볼 실패인가. 연결·읽기 끊김(빈 메시지 실패의 정체), 재시도 상한 경과,
+    안쪽 503 백오프를 다 쓰고도 남은 5xx, 언어 검사 위반만 다시 부른다. 4xx(키·요청 오류)는 다시 불러도 같다."""
+    if isinstance(e, (httpx.TransportError, TimeoutError, lang_guard.NonKoreanOutput)):
+        return True
+    return isinstance(e, httpx.HTTPStatusError) and 500 <= e.response.status_code < 600
 
 
 def _seen_ratio(consumed_chunks: list[str], sentences: list) -> float:
