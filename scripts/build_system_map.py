@@ -211,10 +211,10 @@ BLOCKS = [
      "files": ["research_assets.py"], "funcs": ["research_assets.py:pick_for_mail"],
      "does": "화·목 메일에 안 보낸 ready 자료 최대 2건을 싣고, 전송이 수락된 뒤에만 장부에 적는다.", "takes": "ready 자료", "gives": "참고 자료 절", "note": ""},
     {"id": "breview", "layer": "out", "name": "기초 논문 리뷰(격주)", "step": "⑨", "status": "watch", "llm": True,
-     "files": ["base_review.py", "venue_grades.py"],
-     "funcs": ["base_review.py:send_due", "base_review.py:write_page", "base_review.py:cocitation", "venue_grades.py:match"],
-     "does": "에이전트 메일 논문들이 공통 인용한 베이스 논문을 주제별 5편 골라(정보과학회 2024 S·A), Claude 가 쓴 1쪽 정리를 Python 이 초록과 대조해 격주로 보낸다.",
-     "takes": "에이전트 메일 논문의 참고문헌", "gives": "기초 논문 묶음 메일",
+     "files": ["base_review.py", "base_review_hwp.py", "venue_grades.py"],
+     "funcs": ["base_review.py:send_due", "base_review.py:write_page", "base_review.py:cocitation", "base_review_hwp.py:build_hwpx", "venue_grades.py:match"],
+     "does": "에이전트 메일 논문들이 공통 인용한 베이스 논문을 주제별 5편 골라(정보과학회 2024 S·A), Claude 가 회의 문서 양식(①②③·명사형)으로 쓴 정리를 Python 이 초록·양식과 대조해 격주로 보낸다. 같은 내용의 한글 문서(.hwpx)를 바탕화면에 남긴다.",
+     "takes": "에이전트 메일 논문의 참고문헌", "gives": "기초 논문 묶음 메일·한글 문서",
      "note": "옛 '우리팀' 프로필(2026-11-29 전환) — 일일 스캔·반응 가중치·주간 관리·외부 정찰에서 빠진다. 첫 발송일은 리뷰 요일을 정한 뒤 설정한다."},
 ]
 

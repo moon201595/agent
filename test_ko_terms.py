@@ -190,6 +190,14 @@ def test_cli_prompt_arguments_never_start_with_a_dash(monkeypatch):
     ("KARD라는 로봇 조작 하네스(모델에 도구를 연결하는 프로그램)다.", "KARD라는 로봇 조작 하네스다."),   # 12/3 실제 서술
     ("다시 쓸 수 있도록 메모리(이전 경험을 저장해 다시 쓰는 구조)에", "다시 쓸 수 있도록 메모리에"),          # 11/29 실제 서술
     ("<p>에이전트(목표를 받아 일하는 시스템)는</p>", "<p>에이전트는</p>"),
+    # 2026-12-09 사용자 추가: 추론 시간·컨텍스트·캐시
+    ("추론 시간(모델이 답을 만드는 단계)에 연산을 더 쓴다.", "추론 시간에 연산을 더 쓴다."),
+    ("추론시간(답을 낼 때)의 탐색", "추론시간의 탐색"),
+    ("긴 컨텍스트(모델이 한 번에 보는 입력 범위)를 다룬다.", "긴 컨텍스트를 다룬다."),
+    ("KV 캐시(앞 토큰의 계산 결과를 저장한 것)를 줄인다.", "KV 캐시를 줄인다."),
+    ("로봇 정책(관측을 받아 동작을 내는 모델)을 학습한다.", "로봇 정책을 학습한다."),
+    ("시각 언어 행동 모델(카메라 영상과 지시를 받아 동작을 내는 모델)이", "시각 언어 행동 모델이"),
+    ("시각-언어-행동 모델(영상·말을 받아 동작을 내는 모델)", "시각-언어-행동 모델"),
 ])
 def test_basic_terms_lose_their_gloss(src, want):
     assert ko_terms.fix(src) == want
@@ -197,6 +205,8 @@ def test_basic_terms_lose_their_gloss(src, want):
 
 @pytest.mark.parametrize("src", [
     "메모리(KV cache)를 줄인다.",
+    "추론 시간(test-time) 연산",                       # 영어만 든 괄호는 원어 병기라 둔다
+    "로봇 정책(VLA)을 호출 가능한 스킬로 감싸기",          # 약어 병기도 둔다(실제 메일 문구)
     "에이전트 [P1:A](근거)",
     "VLA(카메라 영상과 지시를 받아 동작을 내는 모델)를 쓴다.",
 ])
@@ -205,6 +215,7 @@ def test_gloss_kept_for_other_terms_and_tags(src):
 
 
 def test_prompt_rule_names_the_no_gloss_terms():
-    for word in ("에이전트", "메모리", "런타임", "하네스"):
+    for word in ("에이전트", "메모리", "런타임", "하네스", "추론 시간", "컨텍스트", "캐시", "로봇 정책", "시각 언어 행동 모델"):
         assert word in ko_terms.NO_GLOSS
-    assert "기초 용어 에이전트·메모리·런타임·하네스에는 괄호 풀이를 붙이지 않는다" in ko_terms.PROMPT_RULE
+    assert "기초 용어 에이전트·메모리·런타임·하네스·추론 시간·추론시간·컨텍스트·캐시·로봇 정책·시각 언어 행동 모델" in ko_terms.PROMPT_RULE
+    assert "에는 괄호 풀이를 붙이지 않는다" in ko_terms.PROMPT_RULE

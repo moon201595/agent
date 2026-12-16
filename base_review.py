@@ -1,4 +1,4 @@
-"""⑨ 배달 — 에이전트 기초 논문 리뷰 묶음(2026-11-29 사용자 결정). 연구동향 감시가 아니라 사용자의 에이전트 공부용이다.
+"""⑨ 배달 — 에이전트 기초 논문 리뷰 묶음(2026-11-29 사용자 결정, 2026-12-13 부터 VLA·에이전트 스케줄링 핵심 논문·사용자가 고른 한 편). 연구동향 감시가 아니라 사용자의 에이전트 공부용이다.
 
 최신 에이전트 논문들(에이전트 프로필로 실제 발송된 arXiv 논문)이 공통으로 인용한 베이스 논문을 주제별 5편씩 묶어, 한 편당 1쪽 정리(초록 기반)로 보낸다.
 - 고르기: 공통 인용 수(S2 참고문헌) · 2023년 이후(예외 목록 허용) · 게재처가 정보과학회 2024 최우수(S)·우수(A)
@@ -27,49 +27,60 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+import subprocess
+
 import ko_terms
 import storage
 import venue_grades
 
 PROMPTS = Path(__file__).resolve().parent / "prompts"
-PROMPT_FILE = "base_review_page_v1.md"
-CACHE_VERSION = "page-v4"          # v2: 결과 칸 초록 근거 구절(11/29) · v3: 용어 풀이는 본문 낱말만·조사 붙여쓰기·초록 메타 말투 금지(11/30)
+PROMPT_FILE = "base_review_page_v2.md"
+CACHE_VERSION = "page-v6"          # v2: 결과 칸 초록 근거 구절(11/29) · v3: 용어 풀이는 본문 낱말만·조사 붙여쓰기·초록 메타 말투 금지(11/30)
                                    # v4: 본문에서 확인할 것·과제 활용 세 칸·배경 3~4문장(12/01)
+                                   # v5: 사용자가 다듬은 회의 문서 양식(12/08) — ① 연구 배경 및 문제의식 ② 작동 원리·주요 결과·적용 분야
+                                   #     ③ 과제별 적용 단계·필요 요소·걸림돌·차별성, 명사형 개조식
 CLI_TIMEOUT_S = 300
 RETRY_WAIT_S = 30
 BATCH_DEADLINE_S = 2400            # 셸 상한(3000초) 안에서 정리 생성을 멈춘다
-S2_FIELDS = "title,abstract,year,publicationDate,venue,publicationVenue,authors,citationCount,externalIds"
+S2_FIELDS = "title,abstract,year,publicationDate,venue,publicationVenue,authors,citationCount,influentialCitationCount,externalIds"
 REF_FIELDS = "title,year,venue,externalIds"
 
+_STR = {"type": "string"}
 PAGE_SCHEMA = {
     "type": "object", "additionalProperties": False,
-    "required": ["one_line", "background", "problem", "need", "idea", "results", "paper_uses", "lab_uses", "difference",
+    "required": ["one_line", "context", "mechanism", "results", "applications", "improves", "lab_uses",
                  "read_focus", "questions", "glossary"],
     "properties": {
-        "one_line": {"type": "string"}, "background": {"type": "string"}, "problem": {"type": "string"}, "need": {"type": "string"},
-        "idea": {"type": "array", "items": {"type": "string"}},
+        "one_line": _STR,
+        "context": {"type": "array", "items": _STR},
+        "mechanism": _STR,
         "results": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["text", "quote"],
-                                               "properties": {"text": {"type": "string"}, "quote": {"type": "string"}}}},
-        "paper_uses": {"type": "string"},
+                                               "properties": {"text": _STR, "quote": _STR}}},
+        "applications": _STR, "improves": _STR,
         "lab_uses": {"type": "array", "items": {"type": "object", "additionalProperties": False,
-                                                "required": ["project", "stage", "needs", "obstacle"],
-                                                "properties": {f: {"type": "string"} for f in ("project", "stage", "needs", "obstacle")}}},
-        "difference": {"type": "string"},
+                                                "required": ["project", "stage", "difference"],
+                                                "properties": {f: _STR for f in ("project", "stage", "difference")}}},
         "read_focus": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                                   "required": ["claim", "quote", "ask", "where"],
-                                                  "properties": {"claim": {"type": "string"}, "quote": {"type": "string"}, "ask": {"type": "string"},
-                                                                 "where": {"type": "array", "items": {"type": "string"}}}}}, "questions": {"type": "array", "items": {"type": "string"}},
+                                                  "properties": {"claim": _STR, "quote": _STR, "ask": _STR,
+                                                                 "where": {"type": "array", "items": _STR}}}},
+        "questions": {"type": "array", "items": _STR},
         "glossary": {"type": "array", "items": {"type": "object", "additionalProperties": False, "required": ["term", "plain"],
-                                                "properties": {"term": {"type": "string"}, "plain": {"type": "string"}}}},
+                                                "properties": {"term": _STR, "plain": _STR}}},
     },
 }
-STR_FIELDS = ("one_line", "background", "problem", "need", "paper_uses", "difference")
-# 초록과 수치를 대조하는 칸 — 논문이 한 일을 말하는 자리. 배경·용어 풀이는 일반 설명, 과제 활용·질문은 해석이라 대조하지 않는다.
-FACT_FIELDS = ("one_line", "problem", "need", "idea", "paper_uses", "difference")
-LAB_FIELDS = ("project", "stage", "needs", "obstacle")
+STR_FIELDS = ("one_line", "mechanism", "applications", "improves")
+# 초록과 수치를 대조하는 칸 — 논문이 한 일을 말하는 자리. ① 배경·용어 풀이는 일반 설명, 과제 활용·질문은 해석이라 대조하지 않는다.
+# 적용 분야의 '이후 확장 의의'는 일반 지식이지만 수치는 초록에 있는 것만 — 인용 수·채택 사례 같은 확인 안 된 수를 막는다.
+FACT_FIELDS = ("one_line", "mechanism", "applications", "improves")
+# 2026-12-09 사용자 최종 양식(바탕화면 '논문리뷰/논문 리뷰 리스트.hwpx'): ③ 은 과제마다 '적용 지점'·'기존 기법 대비 차별성' 두 항목이고
+# 논문 제목에 부제가 없다('1. ReAct'). 그전 page-v5 의 네 항목(적용 단계·필요 요소·걸림돌·차별성)과 부제(headline)는 뺐다.
+LAB_FIELDS = ("project", "stage", "difference")
+# 명사형 개조식으로 끝나야 하는 칸(2026-12-08 사용자 양식 — '~함.' '~됨.' '~임.'). 부제는 명사구라 마침표·종결이 없다.
+NOUN_END_FIELDS = ("mechanism", "applications", "improves")      # 한 줄 요약은 '~방식' 같은 명사구(마침표 없음)
 # 2026-12-01 사용자: 12/9 리뷰 회의는 "어느 논문을 정독할지, 무엇을 확인해 올지" 정하는 자리 — 1쪽 정리가 "무엇을 했나" 까지만 답했다.
 # read_focus 는 초록 주장 → 본문에서 확인할 것 → 찾을 곳(arXiv 본문 목차에서 고른 절 제목). 논문 주장은 여전히 초록에서만 온다.
-# 과제 활용은 두 문장(어디에·걸림돌)에서 적용 단계·필요한 입력·걸림돌 세 칸으로 — 상·중·하 등급은 근거 약한 숫자라 두지 않는다(Codex 상의).
+# 2026-12-08 사용자: 회의 문서 양식은 ①②③ 세 절뿐이다. 본문 확인점·질문·용어 풀이는 메일에만 싣는다(한글 문서에는 없다).
 
 
 class ReviewError(RuntimeError):
@@ -92,6 +103,9 @@ def _write_json(path: Path, obj: Any) -> None:
 
 # ── 설정 ─────────────────────────────────────────────────────────────────────
 
+_GITHUB_REPO = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/?$")
+
+
 def load_config(base: Path) -> dict:
     """설정이 없거나 모양이 틀리면 멈춘다 — 공부용 메일은 늦어도 되지만 엉뚱한 기준으로 고른 논문이 나가면 안 된다."""
     try:
@@ -109,15 +123,37 @@ def load_config(base: Path) -> dict:
         problems.append("themes")
     if set(cfg.get("grades") or ["S", "A"]) - {"S", "A"}:
         problems.append("grades")
-    for t in cfg["themes"] if isinstance(cfg.get("themes"), list) else []:
-        roles = t.get("roles", {}) if isinstance(t, dict) else {}
+    # 위에서 틀린 모양으로 기록된 상위 구조는 건너뛴다 — 그 안을 다시 돌면 TypeError 가 설정 오류 보고를 가린다(Codex 검토 2026-12-09)
+    for t in [t for t in cfg["themes"] if isinstance(t, dict)] if isinstance(cfg.get("themes"), list) else []:
+        roles = t.get("roles", {})
         # 빈 이름·자리는 흐름에 빈칸으로 실린다 — 글자가 있어야 받는다(Codex 검토 2026-11-30)
         if not isinstance(roles, dict) or not all(isinstance(r, dict) and all(isinstance(r.get(f), str) and r[f].strip() for f in ("name", "role"))
                                                   for r in roles.values()):
             problems.append("themes.roles")
             break
+        # 사람이 확인해 넣는 칸(2026-12-09): 학회 연도(venue)·공식 저장소(code)·영역 이름(group·label)·흐름 문장(lineage). 있으면 글자여야 한다.
+        # 저자 소속(affil)도 사람이 확인한 글자 목록 — OpenAlex 학회판 기록에 기관이 비어 있는 논문이 있다(2026-12-09 실측: Toolformer·Gorilla).
+        if any(k in r and not (isinstance(r[k], str) and r[k].strip()) for r in roles.values() for k in ("venue", "code")) \
+                or any(isinstance(r.get("code"), str) and not _GITHUB_REPO.match(r["code"]) for r in roles.values()) \
+                or any("affil" in r and not (isinstance(r["affil"], list) and r["affil"]
+                                             and all(isinstance(a, str) and a.strip() for a in r["affil"])) for r in roles.values()) \
+                or any(k in t and not (isinstance(t[k], str) and t[k].strip()) for k in ("group", "label", "lineage")):
+            problems.append("themes.extra")
+            break
+    if any(isinstance(p, dict) and "label" in p and not (isinstance(p["label"], str) and p["label"].strip())
+           for p in (cfg["projects"] if isinstance(cfg.get("projects"), list) else [])):
+        problems.append("projects.label")
     if problems:
         raise ReviewError("config_invalid", ",".join(problems))
+    if "hwp_copy_dir" in cfg and not isinstance(cfg["hwp_copy_dir"], str):
+        raise ReviewError("config_invalid", "hwp_copy_dir")
+    if "hub_dir" in cfg and not (isinstance(cfg["hub_dir"], str) and cfg["hub_dir"].strip() and "\x00" not in cfg["hub_dir"]):
+        raise ReviewError("config_invalid", "hub_dir")
+    if any("hub_project" in p and not (isinstance(p["hub_project"], str) and _HUB_PROJECT.fullmatch(p["hub_project"]))
+           for p in cfg["projects"]):
+        raise ReviewError("config_invalid", "projects.hub_project")   # 경로로 쓰는 이름 — ../ 같은 글자로 폴더 밖을 읽지 않게
+    if "hold" in cfg and not isinstance(cfg["hold"], bool):
+        raise ReviewError("config_invalid", "hold")        # "false" 같은 글자가 참으로 읽혀 회차가 멈추지 않게 — 참·거짓만 받는다
     cfg.setdefault("grades", ["S", "A"])
     cfg.setdefault("min_year", 2023)
     cfg.setdefault("allow_older", [])
@@ -608,6 +644,8 @@ class HeadlessRunner:
                                     payload_json, self.timeout, cwd)
             except am.StepError as error:
                 raise ReviewError(f"claude_{error.args[0] if error.args else 'step'}")
+            except OSError as error:     # 실행 파일을 못 띄움(권한·경로) — 호출자는 ReviewError 만 받는다(Codex 검토 2026-12-13)
+                raise ReviewError("claude_oserror", type(error).__name__)
         if rc != 0:
             # CLI 의 오류 줄(stderr)만 짧게 — 모델 출력(stdout)은 과제 설명을 되풀이할 수 있어 로그에 싣지 않는다(Codex 검토 2026-11-29).
             first = next((line.strip() for line in (err or "").splitlines() if line.strip()), "")
@@ -616,6 +654,9 @@ class HeadlessRunner:
             data = json.loads(out)
         except json.JSONDecodeError:
             raise ReviewError("claude_bad_json")
+        # 종료 코드 0 에 JSON 배열·문자열이 오면 .get 이 AttributeError 로 터졌다(Codex 검토 2026-12-13 재현)
+        if not isinstance(data, dict):
+            raise ReviewError("claude_error", type(data).__name__)
         if data.get("is_error") or not isinstance(data.get("structured_output"), dict):
             raise ReviewError("claude_error", str(data.get("subtype") or "")[:40])
         return data["structured_output"]
@@ -670,7 +711,15 @@ def _shape_problems(page: Any) -> list[str]:
     if not isinstance(page, dict):
         return ["모양: 객체가 아님"]
     problems = [f"모양: {k}" for k in STR_FIELDS if not isinstance(page.get(k), str)]
-    for key in ("idea", "questions"):
+    # 스키마의 추가 칸 금지를 저장본에도 — 옛 page-v5 의 headline·needs·obstacle 을 단 정리가 검사를 통과했다(Codex 검토 2026-12-09)
+    if extra := sorted(set(page) - set(PAGE_SCHEMA["properties"])):
+        problems.append("모양: 모르는 칸 " + ", ".join(map(str, extra))[:60])
+    for key, spec in PAGE_SCHEMA["properties"].items():       # 항목 객체도 — lab_uses 에 옛 needs·obstacle 을 단 정리가 통과했다(Codex 2차 검토)
+        allowed = set((spec.get("items") or {}).get("properties") or {})
+        if allowed and isinstance(page.get(key), list):
+            if inner := sorted({k for x in page[key] if isinstance(x, dict) for k in x} - allowed):
+                problems.append(f"모양: {key} 의 모르는 칸 " + ", ".join(map(str, inner))[:60])
+    for key in ("context", "questions"):
         if not isinstance(page.get(key), list) or not all(isinstance(x, str) for x in page[key]):
             problems.append(f"모양: {key}")
     for key, fields in (("results", ("text", "quote")), ("lab_uses", LAB_FIELDS), ("glossary", ("term", "plain")),
@@ -685,7 +734,11 @@ def _shape_problems(page: Any) -> list[str]:
     return problems
 
 
-SIZE_MAX = 2100   # 2026-12-01: 배경 3~4문장·본문에서 확인할 것·과제 활용 세 칸을 더해 1,900 → 2,100. 실측: 1,722~2,002자는 A4 한 쪽, 2,190자(ToT)는 용어 풀이가 넘쳤다
+SIZE_MAX = 3000   # 2026-12-08 page-v5: 사용자가 다듬은 회의 문서의 ①②③ 이 편당 1,646~2,040자(실측)이고, 메일에만 싣는 본문 확인점·질문·용어 풀이가
+                  # 600자 안팎 더 붙는다. 인쇄 한 쪽 기준(2,100)은 한글 문서가 인쇄본을 맡으면서 내려놓았다.
+SIZE_MIN = 1200
+# 한글 문서에 싣는 ①②③ 은 논문당 한 쪽이다 — 최종 양식이 논문마다 정확히 한 쪽이고(한글 2024 로 열어 확인, 2026-12-09) ①②③ 이 1,878~2,120자였다.
+DOC_MAX = 2300
 
 
 def _page_size(page: dict) -> int:
@@ -693,6 +746,40 @@ def _page_size(page: dict) -> int:
     body = {k: v for k, v in page.items() if k not in ("results", "read_focus")}
     return (len(_flat(body)) + sum(len(r.get("text") or "") for r in page.get("results") or [])
             + sum(len(f.get("claim") or "") + len(f.get("ask") or "") for f in page.get("read_focus") or []))
+
+
+def _doc_size(page: dict) -> int:
+    """한글 문서에 싣는 ①②③ 의 글자 수 — 메일 전용 칸(본문 확인점·질문·용어 풀이)과 근거 구절은 빼고 센다."""
+    return (sum(len(c) for c in page["context"]) + len(page["mechanism"]) + len(page["applications"])
+            + sum(len(r["text"]) for r in page["results"]) + sum(len(u["stage"]) + len(u["difference"]) for u in page["lab_uses"]))
+
+
+# 쪽은 글자 수가 아니라 줄 수로 찬다(2026-12-09 한글 2024 렌더 실측) — ①②③ 1,964자인 ToolLLM 이 3줄 넘쳐 두 쪽이 됐고, 1,787~1,797자인 세 편은
+# 한 쪽에 들었다. 한 줄은 한글 55자(영문·숫자는 0.55자)로 세면 네 편의 렌더 줄 수와 ±1 안이고 들어간 쪽은 많게 센다. 논문 쪽에 들어간 렌더 줄은
+# 최대 45줄(쪽 번호 포함, 이 저장소 생성기) — 최종 양식 원본은 43~46줄.
+DOC_LINE_WIDTH = 55
+DOC_LINES = 45
+
+
+def _line_count(text: str, width: float) -> int:
+    import math
+    import unicodedata
+    units = sum(1.0 if unicodedata.east_asian_width(c) in "WF" else 0.55 for c in text)
+    return max(1, math.ceil(units / width))
+
+
+def _doc_lines(page: dict) -> int:
+    """한글 문서 한 쪽(논문 한 편)의 추정 줄 수 — base_review_hwp.build_hwpx 가 쌓는 문단을 그대로 센다. 빈 줄 문단은 줄 간격이라 세지 않는다
+    (렌더 실측에 이미 들어 있다). 한 줄 요약은 굵고 커서 폭을 6자 줄이고, ③ 의 '–' 항목은 들여쓰기만큼 2자 줄인다. 원제·저자는 작은 글자라 한 줄."""
+    w = DOC_LINE_WIDTH
+    n = 1 + 1 + _line_count("- " + page["one_line"], w - 6) + 1 + 1 + 3          # 쪽 번호·제목·한 줄 요약·원제·저자·①②③ 머리
+    n += sum(_line_count("• " + c, w) for c in page["context"])
+    results = " ".join(r["text"].strip() for r in page["results"] if r["text"].strip())
+    n += sum(_line_count(f"• {label} {text}", w) for label, text in
+             (("작동 원리:", page["mechanism"]), ("주요 결과:", results), ("적용 분야:", page["applications"])))
+    for use in page["lab_uses"]:
+        n += 1 + _line_count("– 적용 지점: " + use["stage"], w - 2) + _line_count("– 기존 기법 대비 차별성: " + use["difference"], w - 2)
+    return n
 
 
 def _flat(value: Any) -> str:
@@ -727,6 +814,56 @@ def _heading_key(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
+_JONG_M = 16      # 한글 음절의 받침 ㅁ — '함·됨·임·음·짐' 처럼 명사형 종결은 모두 ㅁ 받침으로 끝난다
+_PLAIN_END = re.compile(r"[가-힣]다[.!?](?=\s|$)")      # 평서체 '-다.' 종결('-다!' 포함, Codex 검토)
+_DRAFT_MARK = re.compile(r"\((?:초록|메모|요약)\)")
+_CLOSE_NEED = re.compile(r"(?:요구됨|필요함)\.?$")
+
+
+def _ends_noun(text: str) -> bool:
+    """명사형 종결인가 — 끝의 마침표·따옴표·괄호 덧말을 걷어 내고 마지막 글자의 받침이 ㅁ 인지 본다."""
+    s = text.strip()
+    while s:
+        if s[-1] in ".。'\"’”":
+            s = s[:-1].rstrip()
+        elif s[-1] == ")":
+            stripped = re.sub(r"\s*\([^()]*\)$", "", s)
+            if stripped == s:
+                break
+            s = stripped
+        else:
+            break
+    if not s or not "가" <= s[-1] <= "힣":
+        return False
+    return (ord(s[-1]) - 0xAC00) % 28 == _JONG_M
+
+
+def _form_problems(page: dict) -> list[str]:
+    """양식 검사(2026-12-08 사용자 회의 문서 양식). 모델이 지켰다고 믿지 않는다.
+    ① 은 [현황 → 한계 → 결핍 → 필요성] 으로 흐르고 해결책 완료형('~제안함')이 아니라 필요성 제기로 끝나야 한다 — 사용자 판은 넷 중 셋이 '제안함' 으로 끝났고
+    에디터 지침이 그것을 고치라고 했다. 흐름의 순서는 글로만 검사할 수 없어 프롬프트가 맡고, 여기서는 끝맺음·종결·초안 흔적만 본다."""
+    problems = []
+    context = [c for c in page["context"] if c.strip()]
+    if context and not _CLOSE_NEED.search(context[-1].strip()):
+        problems.append("① 마지막 글머리는 '~구조가 요구됨.' 또는 '~접근이 필요함.' 꼴로 끝낼 것(해결책 완료형 금지)")
+    prose = list(context) + [page[k] for k in NOUN_END_FIELDS] + [r["text"] for r in page["results"]] \
+        + [u[f] for u in page["lab_uses"] for f in ("stage", "difference")]
+    if any(not _ends_noun(t) for t in prose if t.strip()):
+        problems.append("문장 끝은 명사형 개조식('~함.' '~됨.' '~임.')으로")
+    if any(_PLAIN_END.search(t) for t in prose):
+        problems.append("평서체 '-다.' 문장이 있음 — 명사형 개조식으로")
+    texts = [_flat({k: v for k, v in page.items() if k not in ("results", "read_focus")})] + [r["text"] for r in page["results"]] \
+        + [f["claim"] + " " + f["ask"] for f in page["read_focus"]]
+    if any(_DRAFT_MARK.search(t) for t in texts):
+        problems.append("'(초록)'·'(메모)' 같은 초안 흔적이 있음")
+    # 한 줄 요약은 최종 양식에서 '- … 방식' 같은 명사구다(마침표 없음). '함·됨·임' 으로 끝나는 명사('결함'·'쓰임')가 있어 종결 글자로는 막지 않는다
+    one = page["one_line"].strip()
+    # 명사구라 문장부호로 끝나지 않는다 — 전각 마침표·느낌표로 끝난 한 줄이 통과했다(Codex 검토 2026-12-09)
+    if one.endswith((".", "다", "。", "!", "?", "！", "？")) or _PLAIN_END.search(one + " ") or len(one) > 100:
+        problems.append("한 줄 요약(one_line)은 마침표 없는 100자 이하 명사구로('~하는 방식')")
+    return problems
+
+
 def check_page(page: Any, abstract: str, projects: list[str], sections: list[str] | None = None) -> list[str]:
     """문제 목록(비면 통과). 모델이 지켰다고 믿지 않고 Python 이 다시 본다. 메시지에는 과제 이름을 넣지 않는다 — 로그에 남는다.
     sections: 그 논문 arXiv 본문의 절 제목(받았을 때). 찾을 곳은 이 목록에서만 — 없는 절·쪽 번호를 지어내지 않게(규칙 7)."""
@@ -736,7 +873,8 @@ def check_page(page: Any, abstract: str, projects: list[str], sections: list[str
     for key in STR_FIELDS:
         if not page[key].strip():
             problems.append(f"{key} 비어 있음")
-    counts = {"idea": (2, 5), "results": (1, 4), "questions": (3, 3), "glossary": (2, 4), "read_focus": (2, 2)}   # 프롬프트보다 한 칸씩 너그럽게 — 분량은 아래 상한이 잡는다
+    counts = {"context": (3, 4), "results": (1, 4), "questions": (3, 3), "glossary": (2, 4), "read_focus": (2, 2)}   # 분량은 아래 상한이 잡는다
+    problems += _form_problems(page)
     for key, (low, high) in counts.items():
         n = len([x for x in page[key] if _flat(x).strip()])
         if not low <= n <= high:
@@ -762,6 +900,8 @@ def check_page(page: Any, abstract: str, projects: list[str], sections: list[str
     if re.search(r"https?://|www\.|\b[\w-]+\.(?:com|org|net|io|kr|ai)\b", _flat({k: v for k, v in page.items() if k != "results"}), re.I):
         problems.append("정리에 링크·도메인이 들어 있음")        # 링크 감사가 막으면서 호스트를 로그에 남긴다 — 정리에는 링크를 두지 않는다(Codex 2차 검토)
     for n, result in enumerate(page["results"], 1):
+        if not result["text"].strip():
+            problems.append(f"결과 {n}: 내용이 비어 있음")     # 근거 구절만 있으면 개수는 차고 메일·문서의 주요 결과가 빈칸이었다(Codex 검토)
         quote = result["quote"].strip()
         if len(quote) < 15 or _norm_space(quote) not in flat_abstract:
             problems.append(f"결과 {n}: 근거 구절이 초록에 그대로 없음")
@@ -782,13 +922,20 @@ def check_page(page: Any, abstract: str, projects: list[str], sections: list[str
         parts = [_gloss_norm(x) for x in re.split(r"[()（）·/,]", g["term"]) if len(x.strip()) >= 2]
         if parts and not any(_gloss_found(x, body) for x in parts):
             problems.append(f"용어 풀이 '{g['term'][:30]}' 이 본문에 없음 — 본문에 쓴 낱말만 풀이")
-        # 기초 용어(에이전트·메모리·런타임)는 풀지 않는다 — 2026-12-03 사용자 결정, 목록은 ko_terms.NO_GLOSS 하나
-        if g["term"].strip() in ko_terms.NO_GLOSS:
+        # 기초 용어(에이전트·메모리·런타임·하네스·추론 시간·컨텍스트·캐시)는 풀지 않는다 — 2026-12-03·12-09 사용자 결정, 목록은 ko_terms.NO_GLOSS 하나
+        # 병기를 뗀 낱말로 본다 — '캐시(cache)' 는 통째 비교에 안 걸렸다(Codex 검토 2026-12-09)
+        # 괄호 병기만 떼서 본다 — 가운뎃점까지 쪼개면 '시각·언어·행동 모델' 이 통과했다(Codex 2차 검토)
+        if any(x.strip() in ko_terms.NO_GLOSS for x in [re.sub(r"[(（][^)）]*[)）]", "", g["term"])] + re.findall(r"[(（]([^)）]*)[)）]", g["term"])):
             problems.append(f"용어 풀이 '{g['term']}' 은 기초 용어라 풀이하지 않음 — 다른 낱말을 고를 것")
+    if (lines := _doc_lines(page)) > DOC_LINES:
+        problems.append(f"①②③ 한 쪽 초과(추정 {lines}줄, {DOC_LINES}줄 이하 — 항목마다 마지막 짧은 줄을 없애거나 문장을 줄여 써라)")
+    doc_size = _doc_size(page)
+    if doc_size > DOC_MAX:
+        problems.append(f"①②③ 분량 {doc_size}자(한글 문서 한 쪽 — {DOC_MAX}자 이하로 줄여 써라)")
     size = _page_size(page)
     # 상한은 견본 실측으로 정했다 — 2,200~2,400자 정리가 메일 화면 그대로 A4 로 찍으니 5편이 11쪽이었다(2026-11-29).
-    if not 900 <= size <= SIZE_MAX:
-        problems.append(f"분량 {size}자(한 쪽 기준 900~{SIZE_MAX}자 — 줄여 써라)")
+    if not SIZE_MIN <= size <= SIZE_MAX:
+        problems.append(f"분량 {size}자({SIZE_MIN}~{SIZE_MAX}자 — {'줄여' if size > SIZE_MAX else '늘려'} 써라)")
     return problems
 
 
@@ -810,10 +957,150 @@ def _tidy_particles(obj: Any) -> Any:
     return obj
 
 
-def write_page(paper: dict, cfg: dict, runner: Runner, theme: str, deadline: float | None = None) -> dict:
+# ── 과제 현황(2026-12-15) ────────────────────────────────────────────────────
+# ③ 과제 활용은 설정의 고정 과제 설명(projects[].text)만 보고 썼다 — 과제가 진행돼도 리뷰는 11월 설명 기준이었다. 사용자 결정(12/15)으로
+# 공유 연구 지식 폴더(설정 hub_dir, 커밋 밖 — 저장소가 공개)의 과제 state.md 와 그 뒤 과제 저장소(로컬, GitHub 에 push 되는 것과 같은 커밋)의
+# 커밋 제목 · 새 PROGRESS 절 제목을 `projects[].now` 로 붙인다. 구독 CLI(Claude)에만 들어가고 로그에는 개수만 남긴다(규칙 5).
+_HUB_PROJECT = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_PROGRESS_HEAD = re.compile(r"^## (§(\d+).*)$", re.M)
+_HEX_ID = re.compile(r"\b[0-9a-f]{7,40}\b")
+STATUS_STATE_CHARS = 6000
+STATUS_MAX_COMMITS = 20
+STATUS_MAX_SECTIONS = 15
+STATUS_LINE_CHARS = 240
+
+
+def _front_matter(text: str) -> str:
+    m = re.match(r"---\n(.*?)\n---", text, re.S)
+    return m.group(1) if m else ""
+
+
+def _repo_since(repo: str, front: str, updated: str) -> tuple[list[str], list[str], str]:
+    """state.md front matter source 의 커밋 이후 커밋 제목(로컬 브랜치 전부)과 각 브랜치 끝 PROGRESS 의 새 절(§ 번호 기준).
+    해시가 적혀 있는데 이 저장소에 없으면 다른 저장소로 보고 읽지 않는다 — 날짜로 물러나면 경로를 잘못 적었을 때 남의 과제 커밋이 들어간다
+    (research-hub 주간 노트 Codex 검토 2026-12-15 재현). 무엇이 실패해도 예외를 내지 않는다 — 그때는 state.md 만 쓴다."""
+    path = Path(repo or "")
+    if not repo or not (path / ".git").exists():
+        return [], [], "저장소 없음"
+    commits: list[str] = []
+    try:
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "-C", str(path), *args], capture_output=True, text=True, timeout=30)
+        src = re.search(r"^source:(.*)$", front, re.M)
+        tokens = _HEX_ID.findall(src.group(1) if src else "")
+        base = next((tok for tok in tokens if git("cat-file", "-e", f"{tok}^{{commit}}").returncode == 0), "")
+        if tokens and not base:
+            return [], [], "기준 커밋이 저장소에 없음"
+        if base:
+            since = [f"^{base}"]
+        else:
+            try:
+                since = [f"--since={date.fromisoformat(updated).isoformat()}T00:00:00+09:00"]
+            except (TypeError, ValueError):
+                return [], [], "기준 없음"
+        out = git("log", "--branches", "--no-merges", f"-{STATUS_MAX_COMMITS}", "--date=short", "--format=%h %cd %s", *since)
+        if out.returncode != 0:
+            return [], [], "git log 실패"
+        commits = [line[:STATUS_LINE_CHARS] for line in out.stdout.splitlines() if line.strip()]
+        if not base or not commits:
+            return commits, [], ""
+
+        def heads(rev: str) -> list[tuple[str, str]]:
+            shown = git("show", f"{rev}:docs/PROGRESS.md")
+            return [(n, h) for h, n in _PROGRESS_HEAD.findall(shown.stdout)] if shown.returncode == 0 else []
+        old = {n for n, _ in heads(base)}
+        found: dict[str, str] = {}
+        tips = git("for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/heads").stdout.split()
+        for tip in tips:
+            if git("merge-base", "--is-ancestor", tip, base).returncode == 0:
+                continue                                   # 기준보다 앞선 게 없는 브랜치
+            for n, h in heads(tip):
+                if n not in old and n not in found:
+                    found[n] = h[:STATUS_LINE_CHARS]
+        # 넘치면 최근 번호를 남긴다 — 앞에서 자르면 가장 새 진행이 빠졌다(Codex 검토 2026-12-15)
+        return commits, [found[n] for n in sorted(found, key=int)][-STATUS_MAX_SECTIONS:], ""
+    except (subprocess.TimeoutExpired, OSError, UnicodeDecodeError, ValueError) as error:
+        return commits, [], f"저장소 읽기 실패({type(error).__name__})"
+
+
+def project_status(hub_dir: str, hub_project: str) -> dict:
+    """한 과제의 지금 상태 — state.md(세션이 쓴 연구 상태)와 그 뒤 코드 현황. 못 읽으면 note 에 사유만(리뷰는 고정 설명으로 계속)."""
+    hub = Path(hub_dir)
+    try:
+        state = (hub / "projects" / hub_project / "state.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError, ValueError):      # ValueError: 경로에 NUL(설정 오류) — 고정 설명으로 계속한다
+        return {"note": "state.md 없음"}
+    front = _front_matter(state)
+    m = re.search(r"^updated:[ \t]*(\d{4}-\d{2}-\d{2})[ \t]*$", front, re.M)
+    try:
+        updated = date.fromisoformat(m.group(1)).isoformat() if m else ""
+    except ValueError:
+        updated = ""
+    status = {"state_updated": updated, "state_md": state[:STATUS_STATE_CHARS], "commits_since_state": [],
+              "progress_sections_since_state": [], "note": ""}
+    try:
+        repo = json.loads((hub / "projects.json").read_text(encoding="utf-8"))["projects"][hub_project]["repo"]
+    except (OSError, ValueError, KeyError, TypeError):
+        status["note"] = "저장소 경로 없음"
+        return status
+    commits, sections, note = _repo_since(str(repo), front, status["state_updated"])
+    status.update({"commits_since_state": commits, "progress_sections_since_state": sections, "note": note})
+    return status
+
+
+def _internal_marks(project: dict, abstract: str) -> set[str]:
+    """`now` 에서 뽑은, 팀 문서에 옮기면 안 되는 표기 — 커밋 해시 · § 절 번호 · 파일 이름 · 초록과 과제 설명에 없는 두 자리 이상 수.
+    프롬프트로 막는 것만으로는 모델이 옮겨도 검사를 통과해 메일 · 한글 문서까지 갔다(Codex 검토 2026-12-15 재현)."""
+    now = project.get("now") or {}
+    raw = " ".join([now.get("state_md") or "", *(now.get("commits_since_state") or []), *(now.get("progress_sections_since_state") or [])])
+    marks = {line.split()[0] for line in now.get("commits_since_state") or [] if line.split()}
+    marks |= set(re.findall(r"§\s?\d+", raw))
+    marks |= set(re.findall(r"\b[\w-]+\.(?:py|md|json|jsonl|yaml|yml|sh|toml|csv)\b", raw))
+    known = abstract + " " + (project.get("text") or "")
+    marks |= {num for num in re.findall(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])", raw) if (len(num) >= 2 or "." in num) and num not in known}
+    return marks
+
+
+def leaked_marks(page: dict, cfg: dict, abstract: str) -> list[str]:
+    """③(lab_uses) 에 그 과제 `now` 의 내부 표기가 들어갔는지."""
+    out = []
+    by_name = {p["name"]: p for p in cfg.get("projects") or []}
+    for use in page.get("lab_uses") or []:
+        project = by_name.get(use.get("project") if isinstance(use, dict) else None)
+        if not project or not project.get("now"):
+            continue
+        text = " ".join(str(use.get(k) or "") for k in ("stage", "difference"))
+        found = sorted(m for m in _internal_marks(project, abstract) if re.search(rf"(?<![\w.]){re.escape(m)}(?![\w])", text))
+        if found:
+            out.append(f"과제별 활용에 과제 내부 표기(수치·절 번호·파일·해시) 옮김: {', '.join(found[:5])}")
+    return out
+
+
+def with_project_status(cfg: dict, log: Callable[[str], None] = lambda *_: None) -> dict:
+    """설정에 hub_dir 와 과제별 hub_project 가 있을 때만 projects[].now 를 붙인 새 설정. 캐시 키가 projects 를 보므로
+    과제 상태가 바뀌면 저장해 둔 정리를 다시 만든다(옛 상태로 쓴 ③ 을 다시 쓰지 않게)."""
+    hub = cfg.get("hub_dir")
+    if not hub:
+        return cfg
+    projects = []
+    for n, p in enumerate(cfg["projects"], 1):
+        if p.get("hub_project"):
+            now = project_status(hub, p["hub_project"])
+            # 과제 이름은 로그에 안 쓴다(운영 로그 · 규칙 5, test_base_review 의 이름 노출 금지와 같은 뜻) — 순번 · 개수만
+            log(f"  [과제 현황] 과제 {n}: state {now.get('state_updated') or '없음'} · 그 뒤 커밋 {len(now.get('commits_since_state') or [])}개"
+                f" · 새 절 {len(now.get('progress_sections_since_state') or [])}개{(' · ' + now['note']) if now.get('note') else ''}")
+            p = {**p, "now": now}
+        projects.append(p)
+    return {**cfg, "projects": projects}
+
+
+def write_page(paper: dict, cfg: dict, runner: Runner, theme: str, deadline: float | None = None,
+               round_info: dict | None = None) -> dict:
     """한 번 고쳐 쓰게 하고, 그래도 안 맞으면 그 논문을 빼고 이유를 남긴다 — 틀린 정리를 보내지 않는다.
     CLI 실행 오류는 묶음 전체에서가 아니라 이 논문에서 한 번만 다시 — 모델 호출은 많아야 세 번이다(Codex 검토: 네 번까지 갔다)."""
-    payload = json.dumps({"paper": paper, "projects": cfg["projects"], "theme": theme}, ensure_ascii=False)
+    # round: 회차 안의 읽는 순서 — 흐름 표의 '선행 연구 보완사항'을 앞 논문에 기대어 쓰게 한다(2026-12-08 사용자 회의 문서 양식).
+    payload = json.dumps({"paper": paper, "projects": cfg["projects"], "theme": theme, "round": round_info or {"order": 1, "papers": []}},
+                         ensure_ascii=False)
     projects = [p["name"] for p in cfg["projects"]]
     correction, retried, problems = "", False, []
     for _ in range(2):
@@ -831,12 +1118,15 @@ def write_page(paper: dict, cfg: dict, runner: Runner, theme: str, deadline: flo
             for mine, raw in zip(page["read_focus"], answer["read_focus"]):
                 if isinstance(mine, dict) and isinstance(raw, dict):
                     mine.update({k: raw[k] for k in ("where", "quote") if k in raw})
-        problems = check_page(page, paper.get("abstract") or "", projects, paper.get("sections"))
+        problems = check_page(page, paper.get("abstract") or "", projects, paper.get("sections")) \
+            + leaked_marks(page, cfg, paper.get("abstract") or "")
         if not problems:
             return page
         if deadline is not None and time.monotonic() > deadline:
             raise ReviewError("deadline")          # 고쳐 쓰기 호출이 묶음 마감을 넘기지 않게(Codex 2차 검토: 마감 뒤에 시작했다)
         hint = [f"- {p}" for p in problems]
+        if any(p.startswith("과제별 활용에 과제 내부") for p in problems):
+            hint.append("- lab_uses 에 projects[].now 의 수치·절 번호·파일 이름·커밋 해시를 쓰지 않는다 — 단계 이름으로만 쓴다")
         if any(p.startswith("과제별 활용") for p in problems):
             hint.append("- lab_uses 의 project 는 정확히 다음 이름 하나씩: " + ", ".join(projects))
         if any("찾을 곳" in p for p in problems):
@@ -845,22 +1135,21 @@ def write_page(paper: dict, cfg: dict, runner: Runner, theme: str, deadline: flo
     raise ReviewError("page_check", "; ".join(problems))
 
 
-def cache_key(abstract: str, cfg: dict, theme: str = "", sections: list[str] | None = None) -> str:
+def cache_key(abstract: str, cfg: dict, theme: str = "", sections: list[str] | None = None, round_info: dict | None = None) -> str:
     """초록·과제 설명·프롬프트·본문 목차가 바뀌면 저장된 정리를 다시 만든다 — 과제 이름이 같고 설명만 바뀐 경우 옛 활용안을 그대로 썼다(Codex 검토).
     목차는 처음엔 못 받았다가 나중에 받을 수 있다 — 그때 찾을 곳이 빈 정리를 다시 만든다."""
     prompt = (PROMPTS / PROMPT_FILE).read_text(encoding="utf-8")
-    raw = json.dumps([CACHE_VERSION, abstract, cfg["projects"], prompt, theme, list(sections or [])], ensure_ascii=False,
-                     sort_keys=True)   # 주제도 모델 입력이다
+    raw = json.dumps([CACHE_VERSION, abstract, cfg["projects"], prompt, theme, list(sections or []), round_info or {}], ensure_ascii=False,
+                     sort_keys=True)   # 주제·회차 순서도 모델 입력이다
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 # ── 그리기 ────────────────────────────────────────────────────────────────────
 
 GUIDE = ["이 메일 읽는 법",
-         "에이전트 공부를 위한 기초 논문입니다. 최근 에이전트 논문들이 공통으로 인용하는 논문을 주제별로 골랐습니다.",
-         "정리는 초록을 바탕으로 했습니다. 배경과 용어 풀이는 이해를 돕는 일반 설명이고, ‘우리 연구실 활용’은 에이전트의 해석입니다.",
-         "‘본문에서 확인할 것’은 초록만으로는 모르는 점이고, 찾을 곳은 arXiv 본문 목차의 절 제목입니다(본문 내용은 읽지 않았습니다).",
-         "정독할 논문을 고를 때 이 칸과 맨 아래 질문을 보시면 됩니다."]
+         "팀 과제(VLA·에이전트 스케줄링)에 닿는 핵심 논문임(2026-12-13 방향 변경).",
+         "정리는 초록을 바탕으로 함. ① 연구 배경, 적용 분야의 확장 의의, 용어 풀이는 이해를 돕는 일반 설명이고, ③ 우리 연구실 활용은 에이전트의 해석임.",
+         "‘본문에서 확인할 것’·‘리뷰 질문’·‘용어 풀이’는 메일에만 실음(한글 문서에는 없음). 찾을 곳은 arXiv 본문 목차의 절 제목임(본문 내용은 읽지 않음)."]
 
 
 def _link(meta: dict) -> str:
@@ -868,9 +1157,13 @@ def _link(meta: dict) -> str:
     return f"https://arxiv.org/abs/{arxiv}" if arxiv else f"https://www.semanticscholar.org/paper/{meta['paperId']}"
 
 
-def _authors(meta: dict) -> str:
+def _authors(meta: dict, affil: list[str] | None = None) -> str:
+    """'첫 저자 외 N명 (소속, …)' — 2026-12-09 최종 양식. 소속은 OpenAlex 기관 기록(`affiliations`)에서만, 없으면 괄호를 붙이지 않는다."""
     names = [a.get("name") for a in meta.get("authors") or [] if a.get("name")]
-    return ", ".join(names[:3]) + (f" 외 {len(names) - 3}명" if len(names) > 3 else "")
+    if not names:
+        return "—"
+    head = names[0] + (f" 외 {len(names) - 1}명" if len(names) > 1 else "")
+    return head + (f" ({', '.join(affil[:4])}{' 등' if len(affil) > 4 else ''})" if affil else "")
 
 
 def header_line(meta: dict, venue: dict, cocited: int, sources: int, checked: date) -> str:
@@ -885,10 +1178,13 @@ def header_line(meta: dict, venue: dict, cocited: int, sources: int, checked: da
     return " · ".join(p for p in parts if p)
 
 
-SECTIONS = (("배경", "background"), ("문제", "problem"), ("필요성", "need"), ("핵심 방법", "idea"), ("결과(초록)", "results"),
-            ("활용 — 논문", "paper_uses"), ("활용 — 우리 연구실(해석)", "lab_uses"), ("차별점·확보할 기술", "difference"),
-            ("본문에서 확인할 것", "read_focus"), ("리뷰 질문", "questions"), ("용어 풀이", "glossary"))
-LAB_LABELS = (("stage", "적용 단계"), ("needs", "필요한 입력·피드백"), ("obstacle", "걸림돌"))
+CONTEXT_LABEL = "① 연구 배경 및 문제의식"
+IDEA_LABEL = "② 핵심 아이디어 및 주요 결과"
+LAB_LABEL = "③ 우리 연구실 과제 활용 방안 및 차별성"
+IDEA_PARTS = (("mechanism", "작동 원리"), ("results", "주요 결과"), ("applications", "적용 분야"))
+LAB_LABELS = (("stage", "적용 지점"), ("difference", "기존 기법 대비 차별성"))
+MAIL_ONLY = (("본문에서 확인할 것", "read_focus"), ("리뷰 질문", "questions"), ("용어 풀이", "glossary"))
+_GRADE_WORD = {"S": "S (최우수)", "A": "A (우수)"}
 
 
 def _where_text(where: list[str]) -> str:
@@ -896,10 +1192,142 @@ def _where_text(where: list[str]) -> str:
     return " · ".join(where) if where else "본문 목차 미확인"
 
 
+def idea_text(page: dict, key: str) -> str:
+    """② 세 칸의 글. 주요 결과는 항목들을 한 문단으로 잇는다 — 근거 구절은 검증용이라 싣지 않는다."""
+    if key == "results":
+        return " ".join(r["text"].strip() for r in page["results"] if r["text"].strip())
+    return page[key]
+
+
+def _label_venue(label: str) -> str:
+    """'NeurIPS 2023 poster' → 'neurips', 'ACL 2024 Findings' → 'acl findings' — 연도와 발표 형식만 떼고 트랙은 남긴다. 첫 낱말만 보면
+    설정의 'ACL 2024 Findings' 가 본 학회 ACL 등급 행과 맞았다(Codex 2차 검토)."""
+    words = [w for w in label.lower().split() if not re.fullmatch(r"\d{4}|oral|poster|spotlight|main|notable[- ]top[- ]\d+%", w)]
+    return " ".join(words)
+
+
+def metrics(it: dict) -> dict:
+    """지표 표 한 줄(메일 머리·한글 문서 공용). 모르는 값은 '—' — 빈칸은 확인 안 한 것과 구별이 안 된다."""
+    meta, venue = it["meta"], it["venue"]
+    row = venue.get("row")
+    grade = ("학회 미게재" if venue["status"] == "arxiv_only" else "JCR Q1" if row and row.get("grade") == "JCR"
+             else _GRADE_WORD.get((row or {}).get("grade"), "목록 밖"))
+    cites = meta.get("citationCount")
+    infl = meta.get("influentialCitationCount")
+    citations = (f"{cites:,}" + (f" ({infl:,})" if isinstance(infl, int) else "")) if isinstance(cites, int) else "—"
+    sources = it.get("sources") or 0
+    mail = f"{it['cocited']} / {sources}편 ({round(100 * it['cocited'] / sources)}%)" if sources else "—"
+    stars = it.get("stars")
+    year = f" ({meta['year']}년 공개)" if meta.get("year") else ""
+    # 학회 연도는 OpenReview·설정에서 확인한 것만(`conference_venue`) — 없으면 학회 이름만. 공개 연도를 학회 연도로 쓰지 않는다.
+    # 표시 게재처와 등급은 같은 기록이어야 한다 — 학회 연도 꼬리표의 학회 이름이 등급 행의 약칭과 같을 때만 쓴다. 학회 미게재(arxiv_only)인데
+    # 'ICLR 2024' 가 붙으면 한 줄에 'ICLR 2024'·'학회 미게재' 가 함께 나왔다(Codex 검토 2026-12-09, 합성 재현). 설정 값도 같은 규칙이다.
+    label = it.get("venue_label")
+    if not (isinstance(label, str) and venue["status"] == "graded" and _label_venue(label) == str((row or {}).get("abbr") or "").lower()):
+        label = None
+    short = label or venue["shown"]
+    # 공식 저장소는 설정(roles.code)으로 사람이 확인한 것만. HF 논문 페이지 연결 저장소는 '*' 로 구별한다(공식 여부 미확인, 규칙 7).
+    star_text = (f"{stars:,}" + ("" if it.get("stars_official") else "*")) if isinstance(stars, int) else "—"
+    return {"venue": f"{short}{year}" if not label else short, "venue_short": short, "grade": grade, "citations": citations,
+            "mail_cites": mail, "stars": star_text}
+
+
+def metric_notes(when: date, items: list[dict], flow: list) -> list[str]:
+    """한눈에 보기 표 주석 — 2026-12-09 최종 양식의 문구를 따르되, 실제 출처와 어긋나면 밝힌다.
+    S2 가 막혀 OpenAlex 서지로 받은 논문은 이름을 적는다(전부면 첫 줄부터 OpenAlex) — 2026-12-08 견본이 S2 429 로 4편 모두 OpenAlex 수였는데 주석은 S2 라고 적었다."""
+    fallback = _openalex_names(items, flow)
+    day = when.isoformat()
+    # HF 논문 페이지가 별 수를 알려 주면 GitHub 에 직접 묻지 않는다 — 'GitHub를 조회' 라고만 쓰면 실제 경로와 다르다(Codex 검토 2026-12-09)
+    stars_src = ("코드 별(★) 수는 GitHub(공식 저장소 외에는 HF 논문 페이지 경유)" if any(isinstance(it.get("stars"), int) and not it.get("stars_official")
+                                                                     for it in items) else "코드 별(★) 수는 GitHub")
+    # 표에 숫자가 하나도 없는 지표에는 출처를 적지 않는다 — 전부 '—' 인데 'GitHub 를 조회한 값' 이라고 적었다(Codex 2차 검토)
+    any_cites = any(isinstance(it["meta"].get("citationCount"), int) for it in items)
+    any_stars = any(isinstance(it.get("stars"), int) for it in items)
+    cite_src = ("인용 수는 Semantic Scholar 에서 받지 못해 OpenAlex 값으로(영향력 인용 없음)" if fallback == ["*"]
+                else "인용 수는 Semantic Scholar" if any_cites else "")
+    parts = [x for x in (cite_src, stars_src if any_stars else "") if x]
+    notes = [f"- {', '.join(parts)}를 {day}에 조회한 값임."] if parts else []
+    if any_cites and fallback != ["*"]:
+        notes.append("- '영향력'은 Semantic Scholar가 본문에서 그 논문을 비중 있게 다룬 인용만 센 값임.")
+        if fallback:
+            notes.append(f"- {'·'.join(fallback)}의 인용 수는 Semantic Scholar 에서 받지 못해 OpenAlex 값으로 표기함(영향력 인용 없음).")
+    if any(isinstance(it.get("stars"), int) and not it.get("stars_official") for it in items):
+        notes.append("- 별 수 뒤 '*'는 HF 논문 페이지에 연결된 저장소의 값으로, 공식 저장소인지 확인하지 않은 값임.")
+    rows = [it["venue"].get("row") or {} for it in items]
+    if items and all(r.get("grade") in ("S", "A") for r in rows):
+        who = "학회 논문이라" if len(items) == 1 else f"{len(items)}편 모두 학회 논문이라"      # 한 편 리뷰에 '1편 모두' 가 실렸다(2026-12-13)
+        notes.append(f"- {who} JCR 대상이 아니므로, 한국정보과학회 2024 우수학술대회 등급(S 최우수·A 우수)으로 표기함.")
+    else:
+        notes.append("- 게재처 등급은 한국정보과학회 2024 우수학술대회 등급(S 최우수·A 우수)이고, 학술지는 JCR Q1 여부로 표기함.")
+    return notes
+
+
+def _openalex_names(items: list[dict], flow: list) -> list[str]:
+    """OpenAlex 로 받은 논문 이름. 전부면 ['*'] — 주석 첫 줄부터 OpenAlex 로 쓴다(S2 값이라고 적고 바로 예외를 다는 모순, Codex 검토)."""
+    # 표에 숫자로 실린 논문만 — OpenAlex 서지를 받았어도 인용 수가 없으면 표는 '—' 라 출처를 붙일 값이 없다(Codex 검토 2026-12-09)
+    shown = [(i, it) for i, it in enumerate(items, 1) if isinstance(it["meta"].get("citationCount"), int)]
+    names = [paper_name(it, flow, i) for i, it in shown if it["meta"].get("count_source") == "OpenAlex"]
+    return ["*"] if shown and len(names) == len(shown) else names
+
+
+_CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
+# '논리적 계보로 연결됨' 은 직접 이어 개발된 관계로 읽힌다 — 다섯 편이 모두 앞 논문을 가져다 쓴 것은 아니었다(2026-12-09 사실 확인). 배열한 순서라고만 쓴다.
+DEFAULT_LINEAGE = "각 논문은 앞 논문의 한계를 보완하는 방향으로 배열함."
+
+
+def doc_context(cfg: dict, theme_id: str) -> dict:
+    """메일·한글 문서 머리의 영역 소개와 과제 표시 이름(2026-12-09 최종 양식). 설정에서만 온다 — 모델이 쓰지 않는다.
+    주제(themes)에 group('기반 기술'·'응용 분야')·label('추론과 행동')이 다 있어야 영역 줄을 그린다. 하나라도 없으면 영역 소개를 빼고 회차 문단만."""
+    themes = cfg.get("themes") or []
+    labels = {p["name"]: p.get("label") or p["name"] for p in cfg.get("projects") or []}
+    ctx: dict = {"intro_lead": "", "areas": [], "theme_label": "", "lineage": DEFAULT_LINEAGE, "project_labels": labels}
+    theme = next((t for t in themes if t.get("id") == theme_id), None)
+    if theme is None:
+        return ctx
+    ctx["lineage"] = theme.get("lineage") or DEFAULT_LINEAGE
+    if not themes or not all(t.get("group") and t.get("label") for t in themes) or len(themes) > len(_CIRCLED):
+        ctx["theme_label"] = theme.get("label") or theme.get("name") or ""
+        return ctx
+    groups: list[str] = []
+    for t in themes:
+        if t["group"] not in groups:
+            groups.append(t["group"])
+    numbered = {t["id"]: f"{_CIRCLED[k]} {t['label']}" for k, t in enumerate(themes)}
+    for g in groups:
+        members = [t for t in themes if t["group"] == g]
+        ctx["areas"].append({"label": g, "items": [numbered[t["id"]] for t in members], "sep": " → " if g == groups[0] else " · ",
+                             "current": next((k for k, t in enumerate(members) if t["id"] == theme_id), -1)})
+    ctx["intro_lead"] = f"에이전트 기술의 전체 흐름을 살피기 위해 연구 주제를 아래 {len(themes)}개 영역으로 나누어 논문 후보를 정리함."
+    ctx["theme_label"] = numbered[theme_id]
+    return ctx
+
+
+def area_line(area: dict) -> str:
+    return f"- {area['label']}: " + area["sep"].join(area["items"])
+
+
+def intro_text(theme: str, count: int, round_no: int | None, ctx: dict | None = None) -> str:
+    """회차 문단 — 최종 양식 '이번 1회차는 '① 추론과 행동'에서 후속 연구들의 토대가 된 기초 논문 5편을 선별함. …'."""
+    label = (ctx or {}).get("theme_label") or theme
+    lineage = (ctx or {}).get("lineage") or DEFAULT_LINEAGE
+    head = f"이번 {round_no}회차는" if round_no else "이번 회차는"
+    # 2026-12-13 사용자 결정: 방향이 VLA·에이전트 스케줄링의 최근 핵심 논문으로 바뀌어 '토대가 된 기초 논문' 이 맞지 않는다 — '핵심 논문'
+    return f"{head} '{label}'에서 팀 과제에 닿는 핵심 논문 {count}편을 선별함. {lineage}"
+
+
+def _flow(items: list[dict], roles: dict) -> list[tuple[str, str, str]]:
+    """(이름, 핵심 역할, 선행 연구 보완사항). 역할은 설정(사람이 정한 읽는 순서)에서, 보완사항은 정리에서 온다.
+    한 편이라도 역할이 없으면 싣지 않는다 — 번호가 어긋난 흐름은 없는 것보다 나쁘다."""
+    flow = [(roles[it["pid"]]["name"], roles[it["pid"]]["role"], it["page"]["improves"]) for it in items if it.get("pid") in roles]
+    return flow if len(flow) == len(items) else []
+
+
+def paper_name(it: dict, flow: list, i: int) -> str:
+    return flow[i - 1][0] if flow else it["meta"]["title"]
+
+
 def plain_lines(key: str, value: Any) -> list[str]:
-    """평문 메일의 칸 내용(항목명 줄 아래)."""
-    if key == "lab_uses":
-        return [line for u in value for line in [f"     - {u['project']}"] + [f"         {label} : {u[f]}" for f, label in LAB_LABELS]]
+    """평문 메일의 메일 전용 칸 내용(항목명 줄 아래)."""
     if key == "read_focus":
         return [line for n, f in enumerate(value, 1)
                 for line in (f"     {n}. 초록 : {f['claim']}", f"        확인할 것 : {f['ask']}", f"        찾을 곳 : {_where_text(f['where'])}")]
@@ -908,17 +1336,31 @@ def plain_lines(key: str, value: Any) -> list[str]:
     return [f"     {n}. {v}" for n, v in enumerate(value, 1)]
 
 
-def _shown(key: str, value: Any) -> Any:
-    """결과 칸은 한국어 문장만 싣는다 — 근거 구절은 검증용이다."""
-    return [r["text"] for r in value] if key == "results" else value
+# 칸 색 — 매일 브리핑과 같은 말(2026-11-30 사용자: "싹 다 하얀색이라 가독성이 떨어진다, 메일 브리핑을 따라 하라").
+# 절 머리는 브리핑 상세 분석의 항목명 칸과 같은 옅은 파랑, ③ 과 메일 전용 칸은 상자로 칠해 눈이 먼저 가게 한다.
+_LABEL_BG, _LABEL_INK = "#EDF5FA", "#0B5F68"
+_BOXES = {"lab_uses": ("#F3F8F1", "#D5E6CF"), "read_focus": ("#EEF4FB", "#CFDDEE"), "questions": ("#FDF6EC", "#F0DDBF")}
 
 
-def _cell_html(key: str, value: Any) -> str:
+def _label_html(label: str) -> str:
+    return (f'<span style="display:inline-block;background-color:{_LABEL_BG};color:{_LABEL_INK};font-weight:700;font-size:13px;'
+            f'padding:1px 8px;border-radius:4px;">{html.escape(label)}</span>')
+
+
+def _block_html(label: str, body: str, box: str | None = None) -> str:
+    if box:
+        bg, line = _BOXES[box]
+        return (f'<div class="br-sec br-box" style="background-color:{bg};border:1px solid {line};border-radius:8px;padding:10px 14px;margin:0 0 16px;">'
+                f'{_label_html(label)}<div style="margin-top:6px;">{body}</div></div>')
+    return f'<div class="br-sec" style="margin:0 0 16px;">{_label_html(label)}<div style="margin-top:6px;">{body}</div></div>'
+
+
+def _ul(items: list[str]) -> str:
+    return '<ul style="margin:2px 0 0;padding-left:20px;">' + "".join(f'<li style="margin-bottom:3px;">{item}</li>' for item in items) + "</ul>"
+
+
+def _mail_only_html(key: str, value: Any) -> str:
     esc = html.escape
-    if key == "lab_uses":
-        return "".join(f'<div style="margin:0 0 8px;"><strong>{esc(u["project"])}</strong>'
-                       + "".join(f'<div style="padding-left:12px;"><span style="color:#526675;">{label}</span> : {esc(u[f])}</div>'
-                                 for f, label in LAB_LABELS) + "</div>" for u in value)
     if key == "read_focus":
         return ('<ol style="margin:2px 0 0;padding-left:20px;">' + "".join(
             f'<li style="margin-bottom:4px;"><span style="color:#526675;">초록</span> : {esc(f["claim"])}<br>'
@@ -927,100 +1369,218 @@ def _cell_html(key: str, value: Any) -> str:
             for f in value) + "</ol>")
     if key == "glossary":
         return " · ".join(f'<strong>{esc(g["term"])}</strong>: {esc(g["plain"])}' for g in value)
-    if isinstance(value, list):
-        tag = "ol" if key in ("idea", "questions") else "ul"
-        return f'<{tag} style="margin:2px 0 0;padding-left:20px;">' + "".join(f'<li style="margin-bottom:1px;">{esc(v)}</li>' for v in value) + f"</{tag}>"
-    return esc(str(value))
+    return '<ol style="margin:2px 0 0;padding-left:20px;">' + "".join(f'<li style="margin-bottom:1px;">{esc(v)}</li>' for v in value) + "</ol>"
 
 
-# 칸 색 — 매일 브리핑과 같은 말(2026-11-30 사용자: "싹 다 하얀색이라 가독성이 떨어진다, 메일 브리핑을 따라 하라").
-# 항목명은 브리핑 상세 분석의 항목명 칸과 같은 옅은 파랑, 결과·우리 연구실 활용·리뷰 질문은 상자로 칠해 눈이 먼저 가게 한다.
-# 칸 사이는 화면에서 16px 띄운다 — 9px 이면 결과 상자·논문 활용·연구실 활용 상자가 따닥따닥 붙어 보였다(2026-11-30 사용자). 인쇄는 1쪽을 지키려 print_css 가 줄인다.
-_LABEL_BG, _LABEL_INK = "#EDF5FA", "#0B5F68"
-_BOXES = {"results": ("#F6F8F9", "#DFE5E9"), "lab_uses": ("#F3F8F1", "#D5E6CF"), "read_focus": ("#EEF4FB", "#CFDDEE"),
-          "questions": ("#FDF6EC", "#F0DDBF")}
-
-
-def _section_html(label: str, key: str, value: Any) -> str:
-    """항목명을 문단 머리의 색 띠로 붙인다. 메일 상세 분석처럼 왼쪽 항목명 칸을 두면 A4 로 찍었을 때 한 편이 두 쪽이었다(2026-11-29 견본 실측:
-    1,600~1,900자 정리 5편이 10쪽) — 리뷰 전에 한 편씩 뽑아 읽는 용도라 한 쪽에 들어가야 한다."""
-    head = (f'<span style="display:inline-block;background-color:{_LABEL_BG};color:{_LABEL_INK};font-weight:700;font-size:13px;'
-            f'padding:1px 8px;border-radius:4px;margin-right:6px;">{html.escape(label)}</span>')
-    body = _cell_html(key, value)
-    if key in _BOXES:
-        bg, line = _BOXES[key]
-        return (f'<div class="br-sec br-box" style="background-color:{bg};border:1px solid {line};border-radius:8px;padding:10px 14px;margin:0 0 16px;">'
-                f'{head}<div style="margin-top:6px;">{body}</div></div>')
-    if key == "idea":
-        return f'<div class="br-sec" style="margin:0 0 16px;">{head}<div style="margin-top:4px;">{body}</div></div>'
-    return f'<div class="br-sec" style="margin:0 0 16px;">{head}{body}</div>'
-
-
-def render(theme: str, items: list[dict], when: date, roles: dict | None = None) -> tuple[str, str]:
-    """items: [{'pid', 'meta', 'venue', 'cocited', 'sources', 'page'}]. (평문, HTML).
-    roles: 설정의 주제별 {pid: {name, role}} — 이 회차 안에서 각 논문의 자리. 한 편씩 따로 쓴 정리라 논문 사이 이음이 없었다(2026-11-30 사용자: 흐름).
-    정리를 쓰는 모델이 아니라 설정(사람이 정한 읽는 순서)에서 온다 — 정리 생성은 논문 한 편의 초록만 본다."""
+def _table_html(head: list[str], rows: list[list[str]]) -> str:
     esc = html.escape
-    roles = roles or {}
-    flow = [(roles[it["pid"]]["name"], roles[it["pid"]]["role"]) for it in items if it.get("pid") in roles]
-    if len(flow) != len(items):
-        flow = []                         # 한 편이라도 자리가 없으면 흐름을 싣지 않는다 — 번호가 어긋난 흐름은 없는 것보다 나쁘다
-    text = [f"에이전트 기초 논문 리뷰 · {theme} · {when.isoformat()}", "", *GUIDE, ""]
+    th = "".join(f'<th style="background-color:#EDF5FA;color:#0B5F68;border:1px solid #CFDDEE;padding:5px 8px;font-size:13px;">{esc(h)}</th>' for h in head)
+    body = "".join("<tr>" + "".join(f'<td style="border:1px solid #DFE5E9;padding:5px 8px;font-size:13px;vertical-align:top;">{esc(c)}</td>' for c in r)
+                   + "</tr>" for r in rows)
+    return f'<table style="border-collapse:collapse;width:100%;margin:6px 0 4px;"><tr>{th}</tr>{body}</table>'
+
+
+METRIC_HEAD = ["게재처", "정보과학회 등급", "인용 수 (영향력 인용)", "최근 메일 논문 인용", "코드 ★"]
+METRIC_KEYS = ("venue", "grade", "citations", "mail_cites", "stars")
+
+
+def render(theme: str, items: list[dict], when: date, roles: dict | None = None, round_no: int | None = None,
+           ctx: dict | None = None) -> tuple[str, str]:
+    """items: [{'pid', 'meta', 'venue', 'cocited', 'sources', 'page', 'stars'?}]. (평문, HTML).
+    2026-12-08 사용자가 다듬은 회의 문서 양식 — 회차 소개·흐름 표·한눈에 보기 표, 논문마다 ①②③. 본문 확인점·질문·용어 풀이는 ③ 아래 메일에만."""
+    esc = html.escape
+    flow = _flow(items, roles or {})
+    ctx = ctx or {}
+    labels = ctx.get("project_labels") or {}
+    intro = intro_text(theme, len(items), round_no, ctx)
+    areas = [area_line(a) for a in ctx.get("areas") or []]
+    lead = [ctx["intro_lead"], *areas] if ctx.get("intro_lead") else []
+    text = [f"VLA·에이전트 핵심 논문 리뷰 · {theme} · {when.isoformat()}", "", *lead, intro, "", *GUIDE, ""]
     if flow:
-        text += ["이번 회차의 흐름", *[f"  {n}. {name} — {role}" for n, (name, role) in enumerate(flow, 1)], ""]
+        text += ["논리적 전개 흐름", *[f"  {n}. {name} — {role} / 선행 연구 보완: {imp}" for n, (name, role, imp) in enumerate(flow, 1)], ""]
     cards = []
     for i, it in enumerate(items, 1):
         meta, page = it["meta"], it["page"]
-        place = f" · {flow[i - 1][1]}" if flow else ""
-        head = header_line(meta, it["venue"], it["cocited"], it["sources"], when)
+        m = metrics(it)
+        name = paper_name(it, flow, i)
         link = _link(meta)
-        text += [f"{i}. {meta['title']}", f"   {_authors(meta)}", f"   {head}", f"   {link}", f"   한 줄 요약 : {page['one_line']}"]
-        rows = ""
-        for label, key in SECTIONS:
-            value = _shown(key, page[key])
-            if isinstance(value, list):
-                text += [f"   {label} :"] + plain_lines(key, value)
-            else:
-                text.append(f"   {label} : {value}")
-            rows += _section_html(label, key, value)
+        text += [f"{i}. {name}", f"   - {page['one_line']}", f"   원제: {meta['title']}", f"   저자: {_authors(meta, it.get('affil'))}",
+                 "   " + " · ".join(f"{h} {m[k]}" for h, k in zip(METRIC_HEAD, METRIC_KEYS)), f"   {link}",
+                 f"   {CONTEXT_LABEL}", *[f"     • {c}" for c in page["context"]], f"   {IDEA_LABEL}",
+                 *[f"     • {label}: {idea_text(page, key)}" for key, label in IDEA_PARTS], f"   {LAB_LABEL}"]
+        for u in page["lab_uses"]:
+            text += [f"     • {labels.get(u['project'], u['project'])}", *[f"       – {label}: {u[f]}" for f, label in LAB_LABELS]]
+        for label, key in MAIL_ONLY:
+            text += [f"   {label} (메일 전용) :"] + plain_lines(key, page[key])
         text.append("")
+        idea = _ul([f"<strong>{esc(label)}:</strong> {esc(idea_text(page, key))}" for key, label in IDEA_PARTS])
+        lab = "".join(f'<div style="margin:0 0 8px;"><strong>• {esc(labels.get(u["project"], u["project"]))}</strong>'
+                      + "".join(f'<div style="padding-left:14px;margin-top:3px;">– <strong>{label}:</strong> {esc(u[f])}</div>'
+                                for f, label in LAB_LABELS) + "</div>" for u in page["lab_uses"])
+        rows = (_block_html(CONTEXT_LABEL, _ul([esc(c) for c in page["context"]])) + _block_html(IDEA_LABEL, idea)
+                + _block_html(LAB_LABEL, lab, "lab_uses")
+                + "".join(_block_html(f"{label} (메일 전용)", _mail_only_html(key, page[key]), key if key in _BOXES else None)
+                          for label, key in MAIL_ONLY))
         # 인쇄하면 논문마다 새 쪽에서 시작한다 — 리뷰 전에 한 편씩 뽑아 읽는다(메일 화면에는 영향 없음).
         page_break = "break-before:page;page-break-before:always;" if i > 1 else ""
         cards.append(
             f'<div class="br-card" style="{page_break}background-color:#FFFFFF;border:1px solid #DDE5E9;border-radius:10px;padding:18px 20px 14px;margin:0 0 18px;">'
-            f'<div style="font-size:12.5px;color:#526675;margin-bottom:4px;">{esc(theme)} · {i}/{len(items)}{esc(place)}</div>'
+            f'<div style="font-size:12.5px;color:#526675;margin-bottom:4px;">{esc(theme)} · {i}/{len(items)}</div>'
             f'<div style="font-size:18px;font-weight:700;line-height:1.5;"><a href="{esc(link, quote=True)}" style="color:#0B5F68;text-decoration:none;">'
-            f'{i}. {esc(meta["title"])}</a></div>'
-            f'<div style="font-size:13px;color:#394B5A;margin:4px 0 2px;">{esc(_authors(meta))}</div>'
-            f'<div style="font-size:13px;color:#394B5A;margin:0 0 10px;">{esc(head)}</div>'
-            f'<div style="background-color:#F3F6F8;border-left:3px solid #0B5F68;padding:10px 12px;font-size:15px;line-height:1.7;margin:0 0 10px;">'
+            f'{i}. {esc(name)}</a></div>'
+            f'<div style="background-color:#F3F6F8;border-left:3px solid #0B5F68;padding:10px 12px;font-size:15px;line-height:1.7;margin:8px 0 8px;">'
             f'{esc(page["one_line"])}</div>'
-            f'<div class="br-body" style="font-size:14px;line-height:1.6;color:#1E2B37;">{rows}</div></div>')
+            f'<div style="font-size:13px;color:#394B5A;margin:2px 0;">원제: {esc(meta["title"])}</div>'
+            f'<div style="font-size:13px;color:#394B5A;margin:0 0 6px;">저자: {esc(_authors(meta, it.get("affil")))}</div>'
+            f'{_table_html(METRIC_HEAD, [[m[k] for k in METRIC_KEYS]])}'
+            f'<div class="br-body" style="font-size:14px;line-height:1.65;color:#1E2B37;margin-top:12px;">{rows}</div></div>')
     flow_html = ""
     if flow:
-        flow_html = ('<div class="br-flow" style="margin:10px 0 0;font-size:14px;line-height:1.75;color:#1E2B37;">'
-                     f'<span style="display:inline-block;background-color:{_LABEL_BG};color:{_LABEL_INK};font-weight:700;font-size:13px;'
-                     'padding:1px 8px;border-radius:4px;margin-bottom:4px;">이번 회차의 흐름</span>'
-                     '<ol style="margin:2px 0 0;padding-left:22px;">'
-                     + "".join(f'<li><strong>{esc(name)}</strong> — {esc(role)}</li>' for name, role in flow) + "</ol></div>")
+        flow_html = ('<div class="br-flow" style="margin:10px 0 0;">' + _label_html("논리적 전개 흐름")
+                     + _table_html(["순서", "논문", "핵심 역할", "선행 연구 보완사항"], [[str(n), a, b, c] for n, (a, b, c) in enumerate(flow, 1)]) + "</div>")
+    notes = metric_notes(when, items, flow)
+    overview = ('<div class="br-flow" style="margin:10px 0 0;">' + _label_html(f"핵심 논문 {len(items)}편 한눈에 보기")
+                + _table_html(["논문", "게재처", "정보과학회 등급", "인용 수 (영향력)", "메일 브리핑 논문 인용", "공식 코드 ★"],
+                              [[paper_name(it, flow, i), metrics(it)["venue_short"], metrics(it)["grade"], metrics(it)["citations"],
+                                metrics(it)["mail_cites"], metrics(it)["stars"]] for i, it in enumerate(items, 1)])
+                + '<div style="font-size:12.5px;color:#526675;line-height:1.6;">' + "<br>".join(esc(n) for n in notes) + "</div></div>")
+    text += ["핵심 논문 한눈에 보기 — 메일 브리핑 논문 인용 기준", *notes]
     guide = ('<div class="br-guide" style="background-color:#F3F6F8;color:#394B5A;border:1px solid #DFE5E9;border-radius:8px;padding:10px 14px;margin:10px 0 0;'
              'font-size:13px;line-height:1.7;">' + "<br>".join(esc(line) for line in GUIDE) + "</div>")
-    # 인쇄할 때만 줄인다 — 화면 글자는 그대로(사용자는 큰 글씨를 선호한다). A4 폭에서 14px 로 찍으면 한 편이 1.2쪽이었다(2026-11-29 실측).
-    # 2026-12-01 칸이 늘어(본문에서 확인할 것·과제 활용 세 칸) 11.5px 로는 5편이 10쪽 — 10.5px·줄 간격 1.3·A4 여백 10mm 로 5쪽(실측)
     print_css = ("<style>@page{size:A4;margin:10mm}@media print{.br-card{border:none!important;padding:0!important;margin:0!important}"
                  ".br-body{font-size:10.5px!important;line-height:1.3!important}.br-guide{display:none!important}"
                  ".br-sec{margin:0 0 3px!important}.br-box{padding:3px 6px!important}"
-                 # 인쇄에서는 바탕 틀 여백과 머리 상자를 줄인다 — 틀을 씌웠더니 1번 논문이 두 쪽으로 넘치고 빈 쪽이 생겼다(2026-11-30 실측)
                  ".ph-main,.ph-canvas{padding:0!important}.br-head{border:none!important;padding:0!important;margin:0 0 4px!important}"
                  ".br-head .br-sub,.br-flow{display:none!important}}</style>")
     import mail_layout
     head = ('<div class="br-head" style="background-color:#FFFFFF;border:1px solid #E3E8EC;border-radius:10px;padding:14px 18px;margin:0 0 14px;">'
-            f'<div class="br-sub" style="font-size:12.5px;color:#086C75;font-weight:700;">에이전트 기초 논문 리뷰</div>'
+            f'<div class="br-sub" style="font-size:12.5px;color:#086C75;font-weight:700;">VLA·에이전트 핵심 논문 리뷰</div>'
             f'<div class="br-sub" style="font-size:22px;font-weight:700;margin:2px 0;">{esc(theme)}</div>'
-            f'<div class="br-sub" style="font-size:13px;color:#526675;">{when.isoformat()} · {len(items)}편</div>{flow_html}{guide}</div>')
-    # 매일 브리핑과 같은 회색 바탕 틀 위에 흰 카드 — 흰 바탕에 흰 카드면 경계가 안 보였다(2026-11-30 사용자)
+            f'<div class="br-sub" style="font-size:13px;color:#526675;">{when.isoformat()} · {len(items)}편</div>'
+            f'<div class="br-sub" style="font-size:14.5px;line-height:1.7;margin:8px 0 0;">{"<br>".join(esc(x) for x in [*lead, intro])}</div>'
+            f'{flow_html}{overview}{guide}</div>')
     body = print_css + mail_layout.frame(head + "".join(cards))
     return "\n".join(text), body
+
+
+def hwp_doc(theme: str, items: list[dict], when: date, roles: dict | None = None, round_no: int | None = None,
+            ctx: dict | None = None) -> dict:
+    """한글 문서 생성기(`base_review_hwp.build_hwpx`)에 넘기는 내용 — 2026-12-09 사용자 최종 양식('논문리뷰/논문 리뷰 리스트.hwpx').
+    메일과 같은 정리에서 만들고 메일 전용 칸(본문 확인점·질문·용어 풀이)은 싣지 않는다. 논문별 지표 표·'Ⅱ. 논문별 리뷰' 절 제목·부제는 최종 양식에 없다."""
+    ctx = ctx or {}
+    labels = ctx.get("project_labels") or {}
+    flow = _flow(items, roles or {})
+    n = len(items)
+    papers = []
+    for i, it in enumerate(items, 1):
+        page, meta = it["page"], it["meta"]
+        papers.append({"heading": f"{i}. {paper_name(it, flow, i)}", "one_line": page["one_line"],
+                       "title": meta["title"], "authors": _authors(meta, it.get("affil")), "context": list(page["context"]),
+                       "mechanism": page["mechanism"], "results": idea_text(page, "results"), "applications": page["applications"],
+                       "lab_uses": [{"project": labels.get(u["project"], u["project"]), "stage": u["stage"], "difference": u["difference"]}
+                                    for u in page["lab_uses"]]})
+    return {"format": HWP_FORMAT, "title": f"핵심 논문 {n}편 리뷰 — " + (f"{round_no}회차 " if round_no else "") + f"'{theme}'",
+            "selection_heading": f"Ⅰ. 핵심 논문 {n}편 선정 배경과 논리적 전개 흐름",
+            "intro_lead": ctx.get("intro_lead") or "", "areas": list(ctx.get("areas") or []) if ctx.get("intro_lead") else [],
+            "intro": intro_text(theme, n, round_no, ctx),
+            "flow": [{"order": str(k), "paper": a, "role": b, "improves": c} for k, (a, b, c) in enumerate(flow, 1)],
+            "overview_heading": f"핵심 논문 {n}편 한눈에 보기",
+            "overview": [{"paper": paper_name(it, flow, i), "venue": metrics(it)["venue_short"], **{k: metrics(it)[k] for k in METRIC_KEYS if k != "venue"}}
+                         for i, it in enumerate(items, 1)],
+            "notes": metric_notes(when, items, flow), "papers": papers}
+
+
+_COUNTRY_TAIL = re.compile(r"\s*\((?:United States|United Kingdom|China|Canada|Germany|France|Japan|Korea|South Korea|Switzerland|India|Israel|Singapore)\)$")
+_MAIN_VENUES = ("ICLR", "NeurIPS", "ICML", "AAAI", "IJCAI", "ACL", "EMNLP", "NAACL", "CoRL", "ICRA", "IROS", "RSS", "AAMAS", "ICAPS", "TMLR", "COLM")
+# Findings 는 본 학회와 다른 등급 행이다(venue_grades._findings) — 'ACL 2024 Findings' 를 'ACL 2024' 로 줄이면 표의 게재처와 등급이 다른 기록을
+# 가리킨다(Codex 검토 2026-12-09). 그래서 꼬리 낱말에서 뺐다 — Findings 기록은 학회 연도를 못 받고 S2·OpenAlex 게재처를 그대로 쓴다.
+_VENUE_YEAR = re.compile(r"^(" + "|".join(_MAIN_VENUES) + r") (\d{4})(?: (?:oral|poster|spotlight|notable[- ]top[- ]\d+%|main))*$", re.I)
+
+
+def affiliations(meta: dict) -> list[str]:
+    """저자 소속(기관 이름, 나온 순서·중복 없이). 최종 양식의 '저자: 첫 저자 외 N명 (소속)'(2026-12-09 사용자) — 모델이 아니라 OpenAlex 기관 기록에서만 온다.
+    arXiv·DOI 로 신원을 확인한 작품만 쓰고, 못 받으면 빈 목록(괄호를 안 붙인다). 'Google (United States)' 같은 나라 꼬리는 뗀다."""
+    try:
+        state, work = _openalex_work(meta.get("title") or "", ids_of(meta.get("externalIds")))
+    except Exception:  # noqa: BLE001 — 지표 하나 때문에 회차를 멈추지 않는다
+        return []
+    if state != "found" or not isinstance(work, dict):
+        return []
+    names: list[str] = []
+    for authorship in work.get("authorships") or []:
+        for inst in (authorship or {}).get("institutions") or []:
+            name = _COUNTRY_TAIL.sub("", str((inst or {}).get("display_name") or "")).strip()
+            if name and name not in names:
+                names.append(name)
+    return names
+
+
+def conference_venue(meta: dict) -> str | None:
+    """'ICLR 2024' 처럼 학회 이름과 **학회 연도**. S2·arXiv 연도는 처음 공개한 해라 학회 연도와 다르다(ReAct: 2022 공개, ICLR 2023).
+    OpenReview 기록 가운데 제목이 정확히 같고 본 학회 이름·연도 꼴인 것만 쓴다 — 워크숍·투고 중·CoRR 는 버린다(2026-12-09 실측: Toolformer·Gorilla·ToolLLM 은
+    나오고 τ-bench·ReAct 는 안 나옴). 못 찾으면 None — 표에는 연도 없이 학회 이름만 쓴다. 설정 roles 의 venue 가 있으면 그쪽이 우선이다(사람이 확인한 값)."""
+    title = meta.get("title") or ""
+    try:
+        status, body = _http_get("https://api2.openreview.net/notes/search", {"term": title, "limit": 10})
+    except Exception:  # noqa: BLE001
+        return None
+    if status != 200 or not isinstance(body, dict):
+        return None
+    key = _title_key(title)
+    for note in body.get("notes") or []:
+        content = (note or {}).get("content") or {}
+        got = content.get("title"), content.get("venue")
+        got_title, venue = [(v.get("value") if isinstance(v, dict) else v) for v in got]
+        if isinstance(got_title, str) and _title_key(got_title) == key and isinstance(venue, str) and (m := _VENUE_YEAR.match(venue.strip())):
+            name = next(v for v in _MAIN_VENUES if v.lower() == m.group(1).lower())
+            return f"{name} {m.group(2)}"
+    return None
+
+
+def code_stars(meta: dict) -> int | None:
+    """코드 ★ — HF 논문 페이지에 연결된 GitHub 저장소의 별 수(2026-12-08, 사용자 회의 문서의 '코드 ★' 칸). 페이지가 알려 준 별 수가 없으면
+    GitHub 에 한 번 묻는다. 실패는 None('—') — 지표 하나 때문에 회차를 멈추지 않는다. 공식 저장소인지는 확인하지 않는다(표 주석이 밝힌다)."""
+    arxiv = ids_of(meta.get("externalIds"))["arxiv"]
+    if not arxiv:
+        return None
+    import adoption_signals
+    try:
+        page = adoption_signals.hub(arxiv, models=False)
+        stars = page.get("github_stars")
+        if not isinstance(stars, int) and page.get("github_repo"):
+            stars = adoption_signals.github(page["github_repo"]).get("stars")
+    except Exception:  # noqa: BLE001
+        return None
+    return stars if isinstance(stars, int) else None
+
+
+def _safe(lookup: Callable[[], Any], fallback: Any) -> Any:
+    """지표 조회 하나를 통째로 감싼다. 조회 함수의 try 는 전송만 덮고 응답 해석은 덮지 않아, 모양이 틀린 JSON(문자열이 든 notes, 숫자가 든
+    institutions)이 AttributeError 로 묶음 만들기를 멈췄다(Codex 검토 2026-12-09, 메모리 재현). 해석 실패는 그 칸만 모르는 값으로 둔다."""
+    try:
+        return lookup()
+    except Exception:  # noqa: BLE001 — 지표 하나 때문에 회차를 멈추지 않는다
+        return fallback
+
+
+def _paper_facts(meta: dict, role: dict, deadline: float | None = None) -> dict:
+    """표·저자 줄에 쓰는 사실(2026-12-09 최종 양식): 학회 연도·공식 코드 별 수·저자 소속. 설정 roles 의 venue·code·affil 은 사람이 확인한 값이라 먼저 쓴다.
+    전부 실패해도 회차는 간다 — 모르는 칸은 '—'·연도 없음·괄호 없음. 묶음 마감(deadline)을 넘겼으면 바깥에 묻지 않고 설정 값만 쓴다 —
+    캐시 적중 논문도 조회는 새로 하므로, 마감 뒤에 다섯 편을 차례로 물으면 셸 상한 3000초를 넘길 수 있었다(Codex 검토 2026-12-09, 가상 시계 재현).
+    deadline 은 time.monotonic() 절대 시각 — 조회 하나를 시작하기 전마다 본다(마감 직전에 시작한 논문이 뒤 조회까지 잇던 것, Codex 2차 검토).
+    조회 하나 안의 재시도(OpenAlex 429 대기)는 고정 상한이라 마감과 셸 상한 사이 600초 안에 든다."""
+    def live() -> bool:
+        return deadline is None or time.monotonic() <= deadline
+    venue_label = role.get("venue") or (_safe(lambda: conference_venue(meta), None) if live() else None)
+    stars, official = None, False
+    if role.get("code") and live():
+        import adoption_signals
+        stars, official = _safe(lambda: adoption_signals.github(role["code"]).get("stars"), None), True
+    if not isinstance(stars, int):
+        stars, official = (_safe(lambda: code_stars(meta), None) if live() else None), False
+    affil = list(role.get("affil") or []) or (_safe(lambda: affiliations(meta), []) if live() else [])
+    return {"venue_label": venue_label if isinstance(venue_label, str) else None, "stars": stars if isinstance(stars, int) else None,
+            "stars_official": official and isinstance(stars, int), "affil": [a for a in affil if isinstance(a, str) and a.strip()]}
 
 
 # ── 묶음 만들기 ────────────────────────────────────────────────────────────────
@@ -1048,6 +1608,7 @@ def build_batch(theme_id: str, cfg: dict, base: Path, *, db_path: Path, runner: 
     if theme is None:
         raise ReviewError("theme_unknown", theme_id)
     started = time.monotonic()
+    cfg = with_project_status(cfg, log)            # ③ 을 고정 설명이 아니라 지금 과제 상태로(2026-12-15)
     ids = source_papers(db_path, cfg["source_profiles"], days=cfg["source_days"])
     cache_path = base / "refs_cache.json"
     if fetch_refs:
@@ -1086,12 +1647,21 @@ def build_batch(theme_id: str, cfg: dict, base: Path, *, db_path: Path, runner: 
         return {"theme": theme["name"], "items": [], "dropped": dropped, "sources": sources, "short": len(chosen), "roles": {}}
     items = []
     limit = int(theme.get("papers") or cfg["papers_per_batch"])      # 회차마다 편수를 따로 둘 수 있다(메모리 7편, 2026-11-30 사용자 결정)
-    for pid, meta, venue in chosen:
+    roles = theme.get("roles") or {}
+
+    def entry(pid: str, meta: dict) -> dict:
+        return {"name": roles.get(pid, {}).get("name") or meta.get("title") or pid, "role": roles.get(pid, {}).get("role") or ""}
+
+    for k, (pid, meta, venue) in enumerate(chosen):
         if len(items) >= limit:
             break
+        # 회차 구성은 지금까지 실린 논문 + 남은 후보로 매번 다시 짠다 — 처음 구성을 고정하면 앞 논문이 빠졌을 때 뒤 논문의 '선행 연구 보완사항'이
+        # 실리지도 않은 논문을 앞 논문으로 불렀고 순번도 문서와 달랐다(Codex 검토 2026-12-08, 합성 재현). 순번은 문서의 번호(실린 순서)와 같다.
+        upcoming = [entry(p, m) for p, m, _v in chosen[k:k + limit - len(items)]]
+        round_info = {"order": len(items) + 1, "papers": [entry(it["pid"], it["meta"]) for it in items] + upcoming}
         path = pages_dir / f"{pid}.json"
         sections = fetch_sections(meta, base, network=time.monotonic() - started <= deadline_s)
-        key = cache_key(meta["abstract"], cfg, theme["name"], sections)
+        key = cache_key(meta["abstract"], cfg, theme["name"], sections, round_info)
         page = _cached_page(path, key, meta["abstract"], projects, sections)
         if page is None:
             if time.monotonic() - started > deadline_s:
@@ -1100,15 +1670,89 @@ def build_batch(theme_id: str, cfg: dict, base: Path, *, db_path: Path, runner: 
             paper = {"title": meta["title"], "authors": _authors(meta), "venue": venue["shown"], "year": meta.get("year"),
                      "abstract": meta["abstract"], "sections": sections}
             try:
-                page = write_page(paper, cfg, runner, theme["name"], deadline=started + deadline_s)
+                page = write_page(paper, cfg, runner, theme["name"], deadline=started + deadline_s, round_info=round_info)
             except ReviewError as error:
                 # 로그에는 오류 종류만 — 자세한 문제 목록은 모델에게만 갔다(과제 설명이 로그에 남지 않게, Codex 검토 2026-11-29)
                 dropped.append((meta["title"], f"정리 실패({error.code})"))
                 continue
             _write_json(path, {"key": key, "page": page})
         items.append({"pid": pid, "meta": meta, "venue": venue, "cocited": counts.get(pid, 0), "sources": sources, "page": page,
-                      "keys": identity_keys(meta)})
+                      "keys": identity_keys(meta),
+                      **_paper_facts(meta, roles.get(pid) or {}, deadline=started + deadline_s)})
     return {"theme": theme["name"], "items": items, "dropped": dropped, "sources": sources, "short": None, "roles": theme.get("roles") or {}}
+
+
+# ── 한 편 리뷰 ────────────────────────────────────────────────────────────────
+# 2026-12-13 사용자 결정: 격주 리뷰는 사용자가 직접 고른 논문 한 편이다(첫 편 DexGraspVLA). 다섯 편을 고르는 묶음은 사용자가 고를 논문을
+# 찾을 때만 쓴다. 정리·검사·지표·한글 양식은 묶음과 같은 것을 쓰고, Ⅰ 절(선정 배경·흐름 표)만 뺀다.
+
+def _cited_by(cache: dict[str, list], arxiv: str) -> int:
+    """참고문헌 기록에서 그 arXiv 논문을 인용한 메일 논문 수 — 신원은 arXiv id 로만 맞춘다(S2 id 는 대체 경로에서 다를 수 있다)."""
+    return sum(1 for refs in cache.values()
+               if any(ids_of(((r or {}).get("citedPaper") or {}).get("externalIds"))["arxiv"] == arxiv for r in refs or []))
+
+
+def single_review(arxiv: str, cfg: dict, base: Path, runner: Runner, today: date, log: Callable[[str], None] = print) -> dict:
+    """한 편 리뷰의 묶음(items 1개). 서지는 S2 → OpenAlex(arXiv DOI 로 신원 확인) 순서, ③ 은 설정 review_projects 의 과제만(없으면 전부).
+    입력 id 는 판 번호를 떼고 쓴다 — 2502.20900v2 로 부르면 참고문헌 쪽(판 번호 없음)과 맞지 않아 인용 0편으로 셌다(Codex 검토 2026-12-13)."""
+    # 사람이 넣은 id 는 통째로 맞춰 본다 — 부분 일치(_arxiv_bare)면 '2502.209001'·'garbage2502.20900' 이 다른 논문으로 바뀌어 들어갔다(Codex 2차 검토)
+    whole = re.fullmatch(r"(?:arxiv:)?(\d{4}\.\d{4,5})(?:v\d+)?", str(arxiv or "").strip(), re.IGNORECASE)
+    if not whole:
+        raise ReviewError("bad_arxiv_id", str(arxiv)[:40])
+    arxiv, pid = whole.group(1), f"ARXIV:{whole.group(1)}"
+    try:
+        metas = _s2_meta([pid])
+    except Exception:  # noqa: BLE001 — S2 가 막히면 OpenAlex 로
+        metas = {}
+    meta = next(iter(metas.values()), None)
+    if not meta:
+        meta = _openalex_meta(pid, "", {"arxiv": arxiv, "doi": None})
+    elif not (meta.get("abstract") or "").strip():
+        # S2 가 서지만 주고 초록을 비우는 일이 있다(출판사 요청) — 그때는 OpenAlex(같은 arXiv DOI)에서 초록만 채운다(Codex 검토 2026-12-13 재현).
+        # 서지 전체를 바꾸면 S2 의 워크숍 게재처·인용 출처가 사라져 본 학회 등급이 붙을 수 있었다(Codex 2차 검토).
+        alt = _openalex_meta(pid, "", {"arxiv": arxiv, "doi": None}) or {}
+        meta = {**meta, "abstract": alt.get("abstract")}
+    if not meta or not (meta.get("abstract") or "").strip():
+        raise ReviewError("meta_unavailable", arxiv)
+    wanted = cfg.get("review_projects") or [p["name"] for p in cfg["projects"]]
+    one = with_project_status({**cfg, "projects": [p for p in cfg["projects"] if p["name"] in wanted]}, log)
+    venue = resolve_venue(meta, cfg["jcr_q1"])
+    sections = fetch_sections(meta, base)
+    name = (meta.get("title") or arxiv).split(":")[0].strip()
+    paper = {"title": meta["title"], "authors": _authors(meta), "venue": venue["shown"], "year": meta.get("year"),
+             "abstract": meta["abstract"], "sections": sections}
+    theme, round_info = cfg.get("review_theme") or "VLA·에이전트 스케줄링", {"order": 1, "papers": [{"name": name, "role": ""}]}
+    # 묶음과 같은 저장 규칙 — 초록·과제 설명·프롬프트·목차가 같으면 저장한 정리를 쓴다(문구만 고쳐 문서를 다시 만들 때 모델을 또 부르지 않게)
+    path = base / "pages" / f"single_{arxiv}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = cache_key(meta["abstract"], one, theme, sections, round_info)
+    page = _cached_page(path, key, meta["abstract"], [p["name"] for p in one["projects"]], sections)
+    if page is None:
+        page = write_page(paper, one, runner, theme, round_info=round_info)
+        _write_json(path, {"key": key, "page": page})
+    try:
+        cache = json.loads((base / "refs_cache.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        cache = {}
+    ids = set(source_papers(storage.DB_PATH, cfg["source_profiles"], days=cfg["source_days"])) if cache else set()
+    # 발송 표본이 비면 0편이다 — 그때 캐시 전체를 세면 표본 밖 옛 논문이 분모·분자로 들어갔다(Codex 검토 2026-12-13 재현)
+    cache = {k: v for k, v in cache.items() if k in ids}
+    item = {"pid": meta.get("paperId") or pid, "meta": meta, "venue": venue, "cocited": _cited_by(cache, arxiv), "sources": len(cache),
+            "page": page, "keys": identity_keys(meta), **_paper_facts(meta, {})}
+    review_labels = {p["name"]: p.get("label") or p["name"] for p in one["projects"]}
+    log(f"  [핵심 논문] {name} 정리 완료 — 게재처 {venue['shown']}, 메일 논문 {item['sources']}편 중 {item['cocited']}편이 인용")
+    return {"name": name, "arxiv": arxiv, "items": [item], "projects": one["projects"], "labels": review_labels}
+
+
+def single_doc(review: dict, today: date) -> dict:
+    """한 편 리뷰의 한글 문서 내용 — 묶음 문서에서 Ⅰ 절을 빼고(None) 제목·표 제목을 한 편에 맞춘다."""
+    roles = {review["items"][0]["pid"]: {"name": review["name"], "role": ""}}
+    # 과제 표시 이름(설정 projects.label, 예: '로봇 작업 스케줄링(VLA)') — 최종 양식의 ③ 머리와 같게. 빠지면 이름만 실렸다(2026-12-13 첫 문서).
+    doc = hwp_doc(review["name"], review["items"], today, roles, ctx={"intro_lead": "", "areas": [], "theme_label": "", "lineage": DEFAULT_LINEAGE,
+                                                                         "project_labels": review.get("labels") or {}})
+    doc.update(title=f"핵심 논문 리뷰 — {review['name']}", selection_heading=None, intro_lead="", areas=[], intro=None, flow=None,
+               overview_heading="논문 정보")
+    return doc
 
 
 # ── 정기 발송 ─────────────────────────────────────────────────────────────────
@@ -1177,6 +1821,47 @@ def recipient_states(rows: list[dict], slot: str) -> dict[str, str]:
     return state
 
 
+_UNSAFE_NAME = re.compile(r'[\\/:*?"<>|]+')
+
+
+HWP_FORMAT = "final-2026-12-09"   # hwp_doc 의 모양 버전 — 생성기(base_review_hwp)가 읽는 칸이 바뀌면 올린다
+
+
+def save_hwp(base: Path, cfg: dict, slot: str, theme: str, doc: dict) -> dict:
+    """회차 한글 문서를 outbox 에 만들고 설정의 `hwp_copy_dir`(바탕화면)에 복사한다(2026-12-08 사용자 결정 — 메일 + 바탕화면).
+    실패해도 메일은 나간다(규칙 6). 복사 위치에 같은 이름이 있으면 덮어쓰지 않고 번호를 붙인다 — 사용자가 열어 고친 판일 수 있다."""
+    if doc.get("format") != HWP_FORMAT:
+        # 양식 이전에 저장한 회차 글은 지금 생성기가 읽는 칸이 없다 — KeyError 대신 이유를 남긴다(Codex 검토 2026-12-09)
+        return {"status": "failed", "why": f"old_format:{doc.get('format') or 'page-v5'}"}
+    return save_hwp_named(base, cfg, base / "outbox" / f"{slot}.hwpx", f"기초논문리뷰_{slot}_{_UNSAFE_NAME.sub('_', theme)}", doc)
+
+
+def save_hwp_named(base: Path, cfg: dict, out: Path, stem: str, doc: dict) -> dict:
+    """한글 문서를 out 에 만들고 설정의 hwp_copy_dir 에 stem 이름으로 복사한다(같은 이름이 있으면 번호를 붙인다 — 사용자가 고친 판일 수 있다).
+    정기 회차(save_hwp)와 한 편 리뷰(--single)가 같이 쓴다."""
+    try:
+        import base_review_hwp
+        base_review_hwp.build_hwpx(doc, out)
+    except Exception as error:  # noqa: BLE001
+        return {"status": "failed", "why": type(error).__name__}
+    copy_dir = cfg.get("hwp_copy_dir")
+    if not copy_dir:
+        return {"status": "made", "path": str(out)}
+    try:
+        data, n = out.read_bytes(), 1
+        while True:
+            dest = Path(copy_dir) / (f"{stem}.hwpx" if n == 1 else f"{stem}_{n}.hwpx")
+            try:
+                with open(dest, "xb") as fh:       # 있는지 보고 복사하면 그 사이에 저장된 사용자 판을 덮는다 — 만들기 자체를 배타적으로(Codex 검토)
+                    fh.write(data)
+                break
+            except FileExistsError:
+                n += 1
+    except Exception as error:  # noqa: BLE001 — 경로 문자열이 이상해도(ValueError 등) 메일 발송까지 가야 한다(규칙 6, Codex 검토)
+        return {"status": "made_copy_failed", "path": str(out), "why": type(error).__name__}
+    return {"status": "copied", "path": str(out), "copy": dest.name}
+
+
 def send_due(base: Path, *, db_path: Path, today: date, runner: Runner | None = None, send=None,
              is_work_day: Callable[[date], bool] | None = None) -> dict:
     """정기 발송 한 번. 묶음을 만들면 보낼 글을 outbox 에 저장하고 회차를 예약한 뒤(batch), 수신자마다 시도·결과를 적는다.
@@ -1195,6 +1880,11 @@ def send_due(base: Path, *, db_path: Path, today: date, runner: Runner | None = 
     if slot is None:
         fetch_references(ids, base / "refs_cache.json", budget_s=DAILY_REF_BUDGET_S)
         return {"status": "not_due"}
+    if cfg.get("hold") is True:
+        # 사람이 회차를 잠시 멈춘다 — 2026-12-13 사용자 결정으로 주제 방향이 VLA·에이전트 스케줄링으로 바뀌어, 옛 계획의 준비된 회차가
+        # 다음 날 새벽에 나가지 않게 했다. 회차를 지우지 않으니 따라잡기 창(근무일 사흘) 안에 풀면 그 회차로 나간다. 참고문헌 수집은 계속한다.
+        fetch_references(ids, base / "refs_cache.json", budget_s=DAILY_REF_BUDGET_S)
+        return {"status": "held", "slot": slot.isoformat()}
     rows = ledger(base)
     recipients = research_profile.get_recipients(db_path, cfg["profile_id"])
     if not recipients:
@@ -1206,6 +1896,10 @@ def send_due(base: Path, *, db_path: Path, today: date, runner: Runner | None = 
             mail = json.loads(outbox.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {"status": "reserved_mail_missing"}     # 예약한 글이 없으면 다른 글을 만들어 보내지 않는다
+        if isinstance(mail.get("hwp_doc"), dict) and not (base / "outbox" / f"{slot.isoformat()}.hwpx").exists():
+            # 첫 실행에서 한글 문서만 실패했으면 다음 실행에서 저장한 글로 다시 만든다 — 그대로 두면 회차 문서가 영영 안 생겼다(Codex 검토)
+            hwp = save_hwp(base, cfg, slot.isoformat(), mail.get("theme") or "", mail["hwp_doc"])
+            print(f"    - 한글 문서(다시): {json.dumps(hwp, ensure_ascii=False)}")
     else:
         sent_keys = {k for r in rows if r.get("event") == "batch" for k in r.get("keys") or []}
         done = {r.get("theme_id") for r in rows if r.get("event") == "batch"}
@@ -1227,15 +1921,21 @@ def send_due(base: Path, *, db_path: Path, today: date, runner: Runner | None = 
             short.append(theme["id"])          # 후보가 모자란 주제는 이번 회차에 건너뛰고 다음 주제로 — 한 주제가 뒤를 막지 않게
         if batch is None:
             return {"status": "too_few", "short": short}
-        text, body = render(batch["theme"], batch["items"], today, batch.get("roles"))
-        mail = {"subject": f"[에이전트 기초 논문] {batch['theme']} · {today.isoformat()}", "text": text, "html": body,
-                "theme": batch["theme"], "count": len(batch["items"])}
+        round_no = len({r.get("slot") for r in rows if r.get("event") == "batch"}) + 1
+        ctx = doc_context(cfg, theme_id)
+        text, body = render(batch["theme"], batch["items"], today, batch.get("roles"), round_no, ctx)
+        # 한글 문서의 내용도 같이 저장한다 — 다시 만들 때(`--hwp`) 서지·정리를 다시 받지 않고 보낸 메일과 같은 글로 만든다.
+        mail = {"subject": f"[VLA·에이전트 핵심 논문] {batch['theme']} · {today.isoformat()}", "text": text, "html": body,
+                "theme": batch["theme"], "count": len(batch["items"]),
+                "hwp_doc": hwp_doc(batch["theme"], batch["items"], today, batch.get("roles"), round_no, ctx)}
         outbox.parent.mkdir(parents=True, exist_ok=True)
         _write_json(outbox, mail)
         _append(base, {"event": "batch", "slot": slot.isoformat(), "theme_id": theme_id,
                        "papers": [it["meta"]["paperId"] for it in batch["items"]],
                        "keys": sorted({k for it in batch["items"] for k in it["keys"]}), "made_on": today.isoformat()})
         rows = ledger(base)
+        hwp = save_hwp(base, cfg, slot.isoformat(), mail["theme"], mail["hwp_doc"])
+        print(f"    - 한글 문서: {json.dumps(hwp, ensure_ascii=False)}")
     states = recipient_states(rows, slot.isoformat())
     todo = [a for a in recipients if states.get(_rid(a)) in (None, "failed")]
     if not todo:
@@ -1258,14 +1958,62 @@ def send_due(base: Path, *, db_path: Path, today: date, runner: Runner | None = 
             "recipients": len(todo)}
 
 
+def _single_main(arxiv: str, base: Path) -> int:
+    """--single 한 번 — 정리·검사 → HTML·글·JSON·한글 문서를 data/base_review/single/ 에, 한글 문서는 바탕화면에도 둔다(발송 없음)."""
+    import work_calendar
+    cfg = load_config(base)
+    today = work_calendar.today()
+    review = single_review(arxiv, cfg, base, HeadlessRunner(), today, log=lambda *_: None)   # 완료 줄은 저장이 끝난 뒤 하나만
+    out_dir = base / "single"
+    out_dir.mkdir(exist_ok=True)
+    # 이름은 80자까지 — 날짜·arXiv id·'.json.tmp' 를 붙여도 파일 이름 상한(255바이트)을 안 넘게(Codex 2차 검토: 긴 제목이 id 를 붙인 뒤 넘쳤다)
+    shown = f"{today.isoformat()}_{_UNSAFE_NAME.sub('_', review['name'])[:80].strip()}"
+    # 작업 폴더 이름엔 arXiv id 를 넣는다 — 같은 날 'Survey: A'·'Survey: B' 가 둘 다 'Survey' 로 줄어 서로 덮어썼다(Codex 검토 2026-12-13).
+    # 바탕화면 이름은 사람이 읽는 이름 그대로 두고, 겹치면 save_hwp_named 가 번호를 붙인다.
+    stem = f"{shown}_{review['arxiv']}"
+    roles = {review["items"][0]["pid"]: {"name": review["name"], "role": ""}}
+    text, body = render(review["name"], review["items"], today, roles)
+    (out_dir / f"{stem}.html").write_text("<!doctype html><meta charset='utf-8'><body style='background:#F7F9FA;padding:16px;'>" + body
+                                          + "</body>", encoding="utf-8")
+    (out_dir / f"{stem}.txt").write_text(text, encoding="utf-8")
+    doc = single_doc(review, today)
+    _write_json(out_dir / f"{stem}.json", {"name": review["name"], "arxiv": review["arxiv"], "doc": doc})
+    made = save_hwp_named(base, cfg, out_dir / f"{stem}.hwpx", f"핵심논문리뷰_{shown}", doc)
+    if made["status"] in ("failed", "made_copy_failed"):
+        # 한 편 리뷰의 결과물은 바탕화면 문서다 — 복사가 안 됐으면 실패로 알린다(정기 회차와 달리 뒤에 이어질 발송이 없다)
+        print(f"  [핵심 논문] 실패: {made['status']} {made.get('why', '')}".rstrip())
+        return 1
+    item = review["items"][0]
+    print(f"  [핵심 논문] {review['name']} — 게재처 {item['venue']['shown']}, 메일 논문 {item['sources']}편 중 {item['cocited']}편이 인용, "
+          f"{json.dumps(made, ensure_ascii=False)}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="에이전트 기초 논문 리뷰 묶음")
-    parser.add_argument("--sample", metavar="THEME", help="주제 하나로 견본을 만든다(발송 없음)")
+    parser = argparse.ArgumentParser(description="VLA·에이전트 핵심 논문 리뷰")
+    # 실행 모드는 하나만 — --single 과 --due 를 같이 주면 '발송 없음' 이라던 --single 이 정기 회차를 먼저 보냈다(Codex 검토 2026-12-13)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sample", metavar="THEME", help="주제 하나로 견본을 만든다(발송 없음)")
     parser.add_argument("--out", type=Path, help="견본 HTML 저장 위치")
     parser.add_argument("--no-fetch-refs", action="store_true", help="참고문헌을 새로 받지 않고 저장분만 쓴다")
-    parser.add_argument("--due", action="store_true", help="오늘이 발송 회차면 보낸다(아침 체인용, 실패해도 0)")
+    mode.add_argument("--due", action="store_true", help="오늘이 발송 회차면 보낸다(아침 체인용, 실패해도 0)")
+    mode.add_argument("--hwp", metavar="SLOT", help="보낸 회차(YYYY-MM-DD)의 한글 문서를 저장한 글로 다시 만든다")
+    mode.add_argument("--single", metavar="ARXIV_ID", help="사용자가 고른 논문 한 편의 리뷰 문서를 만든다(발송 없음, 바탕화면 복사)")
     args = parser.parse_args(argv)
     base = default_base()
+    if args.hwp:
+        cfg = load_config(base)
+        try:
+            mail = json.loads((base / "outbox" / f"{args.hwp}.json").read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            print(f"  [기초 논문] {args.hwp} 회차의 저장된 글이 없음")
+            return 1
+        if not isinstance(mail.get("hwp_doc"), dict):
+            print(f"  [기초 논문] {args.hwp} 회차는 한글 문서 양식 이전(page-v5 전)에 보낸 회차라 다시 만들 수 없음")
+            return 1
+        made = save_hwp(base, cfg, args.hwp, mail.get("theme") or "", mail["hwp_doc"])
+        print(f"  [기초 논문] {json.dumps(made, ensure_ascii=False)}")
+        return 1 if made["status"] == "failed" else 0
     if args.due:
         import work_calendar
         try:
@@ -1276,14 +2024,31 @@ def main(argv: list[str] | None = None) -> int:
             result = {"status": "failed", "detail": type(error).__name__}
         print(f"  [기초 논문] {json.dumps(result, ensure_ascii=False)}")
         return 0
+    if args.single is not None:
+        # 설정 읽기부터 저장까지 실패는 한 줄과 1 로 — traceback 으로 빠지지 않게(Codex 검토 2026-12-13)
+        try:
+            return _single_main(args.single, base)
+        except ReviewError as error:
+            print(f"  [핵심 논문] 실패: {error.code}")
+        except Exception as error:      # noqa: BLE001
+            print(f"  [핵심 논문] 실패: {type(error).__name__}")
+        return 1
     cfg = load_config(base)
     if args.sample:
         import work_calendar
         today = work_calendar.today()
         batch = build_batch(args.sample, cfg, base, db_path=storage.DB_PATH, runner=HeadlessRunner(), today=today,
                             fetch_refs=not args.no_fetch_refs)
-        text, body = render(batch["theme"], batch["items"], today, batch.get("roles"))
+        ctx = doc_context(cfg, args.sample)
+        text, body = render(batch["theme"], batch["items"], today, batch.get("roles"), ctx=ctx)
         out = args.out or base / f"sample_{args.sample}_{today.isoformat()}.html"
+        if out.suffix.lower() in (".hwpx", ".txt"):
+            out = out.with_suffix(".html")        # 한글 문서·평문과 같은 경로에 HTML 을 덮어쓰지 않게
+        try:
+            import base_review_hwp
+            base_review_hwp.build_hwpx(hwp_doc(batch["theme"], batch["items"], today, batch.get("roles"), ctx=ctx), out.with_suffix(".hwpx"))
+        except Exception as error:  # noqa: BLE001 — 견본 HTML 은 남긴다
+            print(f"  [기초 논문] 견본 한글 문서 실패: {type(error).__name__}")
         out.write_text("<!doctype html><meta charset='utf-8'><body style='background:#F7F9FA;padding:16px;'>" + body + "</body>",
                        encoding="utf-8")
         out.with_suffix(".txt").write_text(text, encoding="utf-8")
