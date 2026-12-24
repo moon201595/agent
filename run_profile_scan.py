@@ -16,8 +16,10 @@ import argparse
 import asyncio
 import json
 import os
+import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -493,8 +495,13 @@ async def scan_and_digest(
                     import trend_chains
                     found = trend_chains.load(db_path, profile_id, narrative_store.reader_date())
                     if found:
-                        result["research_trends"] = await asyncio.wait_for(
-                            trend_chains.narrate(client, found, trend_report.narrative_topics(profile or {}, shown)), 900)
+                        topics = trend_report.narrative_topics(profile or {}, shown)
+                        if _brief_on(profile_id):                # 새 양식(2026-12-23): 지난 메일의 글을 이어받아 달라진 문장만 고친다
+                            result["research_trends"] = await asyncio.wait_for(
+                                continue_trends(client, db_path, profile_id, found, topics), 900)
+                            result["_trend_day"] = narrative_store.reader_date()
+                        else:
+                            result["research_trends"] = await asyncio.wait_for(trend_chains.narrate(client, found, topics), 900)
                         print(f"  [연구 동향] 이어진 주제 {len(found)}개")
                 except Exception as e:  # noqa: BLE001
                     print(f"  [연구 동향] 실패(무시): {type(e).__name__}")
@@ -587,6 +594,15 @@ async def scan_and_digest(
             paper.pop("research_value", None)          # 마감에 걸려 일부만 붙은 상태로 나가지 않게
         print(f"  [활용 분석] 실패(무시): {type(e).__name__}")
 
+    # 새 메일 양식의 자료(표·평가·그림·요점, 2026-12-23) — 켜진 프로필만. 모델을 부르는 동안 이벤트 루프를 막지 않게 스레드에서 돌고, 스스로 마감을
+    # 지킨다(`mail_brief.BUILD_BUDGET_S`). 못 만들면 옛 양식으로 나간다(규칙 6).
+    try:
+        if result.get("papers") and _brief_on(profile_id):
+            import mail_brief
+            result["_brief"] = await asyncio.to_thread(mail_brief.build, db_path, profile_id, list(result["papers"]), digest.reader_date())
+    except Exception as e:  # noqa: BLE001
+        print(f"  [새 양식] 실패(옛 양식으로): {type(e).__name__}")
+
     _attach_research_assets(result, profile_id)
     digest_text = digest.generate_digest(result, profile["name"] if profile else profile_id)
     import mail_ledger
@@ -672,6 +688,48 @@ RETRY_GAP_S = 120
 
 def daily_order(profile_ids: list[str]) -> list[str]:
     return [p for p in DAILY_ORDER if p in profile_ids] + sorted(p for p in profile_ids if p not in DAILY_ORDER)
+
+
+def _brief_on(profile_id: str) -> bool:
+    """새 양식을 켠 프로필인가. 새 모듈을 불러오지 못해도 옛 양식의 동향과 메일은 그대로 간다."""
+    try:
+        import brief_trends  # noqa: F401 — 이어 쓰기까지 되는지 함께 본다
+        import mail_brief
+        return mail_brief.enabled(profile_id)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [새 양식] 불러오기 실패(옛 양식으로): {type(e).__name__}")
+        return False
+
+
+def _delivered_digest(db_path: Path, profile_id: str) -> tuple[str, str] | None:
+    """(평문, 날짜) — 저장된 평문이 **실제로 나간 메일**의 것일 때만. 평문은 발송 전에 저장되므로 시험 실행이나 발송 실패의 글일 수 있다."""
+    last = research_profile.get_latest_digest(db_path, profile_id)
+    if not last or not last[1]:
+        return None
+    saved = datetime.fromisoformat(last[1].replace("Z", "+00:00"))
+    day = saved.astimezone(READER_TZ).date()
+    with closing(sqlite3.connect(db_path)) as con, con:
+        rows = con.execute("SELECT sent_at FROM mail_issues WHERE profile_id=? AND recipients_sent>0 ORDER BY sent_at DESC LIMIT 20", (profile_id,)).fetchall()
+    for (at,) in rows:
+        sent = datetime.fromisoformat(at.replace("Z", "+00:00"))
+        if sent >= saved and sent.astimezone(READER_TZ).date() == day:
+            return last[0], day.isoformat()
+    return None
+
+
+async def continue_trends(client, db_path: Path, profile_id: str, chains: list[dict], topics: str) -> list[dict]:
+    """새 양식의 연구 동향. 기준은 마지막으로 **보낸** 글이고, 양식을 바꾼 첫날에는 저장해 둔 지난 메일 평문에서 되살린다."""
+    import brief_trends
+    import mail_brief
+    import trend_chains
+    state = brief_trends.previous(mail_brief.default_base(), profile_id)
+    if state is None:
+        try:
+            last = _delivered_digest(db_path, profile_id)
+            state = brief_trends.from_digest(last[0], trend_chains.load(db_path, profile_id, last[1]), last[1]) if last else None
+        except Exception as e:  # noqa: BLE001 — 기준을 못 찾으면 기준 없이 새로 쓴다
+            print(f"  [연구 동향] 지난 글 복원 실패(새로 씀): {type(e).__name__}")
+    return await brief_trends.update(client, chains, state, topics, time.monotonic() + 600)
 
 
 async def scan_all_profiles(

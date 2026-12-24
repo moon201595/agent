@@ -188,3 +188,18 @@ def _reset_codex_block(monkeypatch):
     다음 테스트의 엔진 순서를 바꾸지 않게 테스트마다 풀어 둔다."""
     import narrative_engine
     monkeypatch.setattr(narrative_engine, "_codex_blocked", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_mail_brief(monkeypatch):
+    """새 메일 양식(2026-12-23)은 arXiv 를 httpx·헤드리스 브라우저로, Claude 를 CLI 로 직접 부른다 — 다른 차단이 안 닿는다. 세 자리를 막는다."""
+    import brief_cards
+    import brief_figures
+
+    def refuse(*args, **kwargs):
+        raise ConnectionError("테스트에서 실제 새 양식 외부 호출")
+    if not hasattr(brief_figures, "_real_get"):
+        brief_figures._real_get = brief_figures._get            # 호스트 검사를 보는 테스트가 되살린다
+    monkeypatch.setattr(brief_figures, "_get", refuse)
+    monkeypatch.setattr(brief_figures, "_shoot", refuse)
+    monkeypatch.setattr(brief_cards, "ask", refuse)

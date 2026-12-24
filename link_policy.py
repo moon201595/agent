@@ -311,7 +311,7 @@ def _attr_value(v: str) -> str:
     return v.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def audit_html(html: str, check: Callable[[str], str | None]) -> tuple[str, list[tuple[str, str]]]:
+def audit_html(html: str, check: Callable[[str], str | None], images: frozenset[str] = frozenset()) -> tuple[str, list[tuple[str, str]]]:
     """HTML 의 링크를 판정해 막힌 것은 글자로 바꾼다. (새 HTML, [(url, 이유)]).
 
     정규식이 아니라 파서로 **실제 태그·실제 속성**을 본다(Codex 검토 2026-09-30: `data-href` 에 속은 정규식이 진짜 `href` 를 놓쳤고,
@@ -329,9 +329,11 @@ def audit_html(html: str, check: Callable[[str], str | None]) -> tuple[str, list
             if tag in _DROP_WITH_CONTENT and not closed:
                 drop_depth += 1
             return
-        if tag in _DROP_TAG:
+        src = next((v or "" for k, v in attrs if k.lower() == "src"), "") if tag == "img" else ""
+        inline = src.startswith("cid:") and src[4:] in images      # 이 메일에 붙인 그림만(2026-12-23) — 바깥 그림은 여전히 버린다
+        if tag in _DROP_TAG and not inline:
             return
-        kept: list[str] = []
+        kept: list[str] = [f' src="{_attr_value(src)}"'] if inline else []
         href = None
         for name, value in attrs:
             name = name.lower()
@@ -437,7 +439,7 @@ _SHARED: MailLinkAuditor | None = None
 
 
 def audit_mail(text: str, html: str | None,
-               auditor: MailLinkAuditor | None = None) -> tuple[str, str | None, list[tuple[str, str]]]:
+               auditor: MailLinkAuditor | None = None, images: frozenset[str] = frozenset()) -> tuple[str, str | None, list[tuple[str, str]]]:
     """SMTP 직전 최종 감사. 감사 자체가 예외로 죽으면 **링크를 전부 빼고** 보낸다 — 확인 못 한 링크를 싣지도, 메일을 멈추지도 않는다."""
     global _SHARED
     if auditor is None:
@@ -449,7 +451,7 @@ def audit_mail(text: str, html: str | None,
         new_text, blocked = audit_text(text, auditor.check)
         new_html = None
         if html is not None:
-            new_html, blocked_html = audit_html(html, auditor.check)
+            new_html, blocked_html = audit_html(html, auditor.check, images)
             blocked += blocked_html
         return new_text, new_html, blocked
     except Exception as error:                               # 방어선이 스스로 깨진 경우 — 원인은 로그로
@@ -459,7 +461,7 @@ def audit_mail(text: str, html: str | None,
             new_text, blocked = audit_text(text, refuse)
             new_html = None
             if html is not None:
-                new_html, blocked_html = audit_html(html, refuse)
+                new_html, blocked_html = audit_html(html, refuse, images)
                 blocked += blocked_html
             return new_text, new_html, blocked
         except Exception:                                    # HTML 처리까지 깨지면 평문만, URL 은 전부 지워서 보낸다

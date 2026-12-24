@@ -70,7 +70,7 @@ def describe_error(error: BaseException, limit: int = 200) -> str:
 
 def build_message(
     digest_text: str, subject: str, sender: str, recipients: list[str],
-    digest_html: str | None = None,
+    digest_html: str | None = None, images: dict[str, bytes] | None = None,
 ) -> EmailMessage:
     """실제 발송과 메시지 조립을 분리 — 이 함수는 네트워크가 전혀 없어서
     SMTP 정보 없이도 지금 바로 테스트할 수 있다.
@@ -91,12 +91,17 @@ def build_message(
     msg.set_content(digest_text)
     if digest_html:
         msg.add_alternative(digest_html, subtype="html")
+        # 새 양식의 논문 그림(2026-12-23) — 바깥 주소가 아니라 메일 안에 넣는다. 본문이 실제로 부르는 것만 붙인다.
+        page = msg.get_payload()[-1]
+        for cid, data in (images or {}).items():
+            if f"cid:{cid}" in digest_html:
+                page.add_related(data, maintype="image", subtype="jpeg", cid=f"<{cid}>", filename=f"{cid}.jpg", disposition="inline")
     return msg
 
 
 def send_digest_email(
     digest_text: str, subject: str, recipients: list[str],
-    digest_html: str | None = None,
+    digest_html: str | None = None, images: dict[str, bytes] | None = None,
 ) -> None:
     """.env에 SMTP_USER/SMTP_PASSWORD가 아직 없으면 바로, 명확하게 실패한다
     — 조용히 아무 일도 안 하고 넘어가면 "왜 메일이 안 왔지"를 아무도
@@ -122,7 +127,7 @@ def send_digest_email(
     import ko_terms
     digest_text, digest_html = ko_terms.fix(digest_text), ko_terms.fix(digest_html)
     import link_policy
-    digest_text, digest_html, blocked = link_policy.audit_mail(digest_text, digest_html)
+    digest_text, digest_html, blocked = link_policy.audit_mail(digest_text, digest_html, images=frozenset(images or ()))
     if blocked:
         try:                                            # 로그가 발송을 막으면 안 된다(Codex 검토 2026-09-30: `https://[oops` 가 여기서 터졌다)
             from urllib.parse import urlparse
@@ -136,7 +141,7 @@ def send_digest_email(
             print(f"[링크 감사] {len(blocked)}건을 링크 없이 보냄 — " + " · ".join(shown[:8]))
         except Exception:  # noqa: BLE001
             print(f"[링크 감사] {len(blocked)}건을 링크 없이 보냄")
-    msg = build_message(digest_text, subject, sender, recipients, digest_html)
+    msg = build_message(digest_text, subject, sender, recipients, digest_html, images)
     # STARTTLS 는 인증서·호스트 이름을 검증하는 기본 문맥으로 연다(2026-10-12). context 를 안 주면 smtplib 이
     # ssl._create_stdlib_context() — 검증 없는 문맥 — 를 써서, 같은 망의 중간자가 앱 비밀번호를 그대로 받을 수 있었다.
     with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=SMTP_TIMEOUT_S) as server:

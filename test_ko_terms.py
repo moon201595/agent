@@ -17,7 +17,12 @@ import ko_terms
 
 # 사용자가 정한 표기(2026-11-18) — TERMS 에서 지워도 이 표가 남아 실패한다(Codex 검토: TERMS 만 돌면 삭제를 못 잡는다).
 PINNED = {"memory": "메모리", "context": "컨텍스트", "world model": "월드 모델", "foundation model": "파운데이션 모델",
-          "prompt": "프롬프트", "fine-tuning": "파인튜닝", "grasp / grasping": "파지", "gripper": "그리퍼"}
+          "prompt": "프롬프트", "fine-tuning": "파인튜닝", "grasp / grasping": "파지", "gripper": "그리퍼",
+          # 2026-12-23 사용자: 용어를 번역하지 말 것(벌점·학생 심사 모델·정책)
+          "policy": "policy", "penalty": "패널티", "student (model)": "student", "teacher (model)": "teacher", "judge (model)": "judge",
+          "reward hacking": "reward hacking", "ablation": "ablation", "action expert": "action expert", "sparse reward": "sparse reward",
+          "end-effector": "end-effector", "distillation": "distillation", "freeze / frozen": "freeze", "latent": "latent",
+          "perturbation": "perturbation", "query": "쿼리"}
 
 
 @pytest.mark.parametrize("src,want", [
@@ -32,6 +37,15 @@ PINNED = {"memory": "메모리", "context": "컨텍스트", "world model": "월�
     ("LLM 에 주는 지시문과 도구 호출", "LLM 에 주는 프롬프트와 도구 호출"),
     ("물체 잡기·밀기", "물체 파지·밀기"), ("뻗기·잡기·놓기", "뻗기·파지·놓기"), ("로봇의 잡기 위치나", "로봇의 파지 위치나"),
     ("휴대용 집게로 시연을", "휴대용 그리퍼로 시연을"), ("로봇 집게·손", "로봇 그리퍼·손"),
+    # 2026-12-23: 번역하지 않는 용어 — 조사는 바뀐 말에 맞춘다
+    ("벌점은 오탐에 무너진다", "패널티는 오탐에 무너진다"), ("소형 학생 심사 모델로 바꿔", "소형 student judge로 바꿔"),
+    ("교사 모델이", "teacher 모델이"), ("동결 정책에", "동결 policy에"), ("로봇 정책을 학습", "로봇 policy를 학습"), ("정책으로", "policy로"), ("벌점(보상을 깎는 것)을 준다", "패널티(보상을 깎는 것)를 준다"),
+    ("보상 해킹을 막는다", "reward hacking을 막는다"), ("절제 실험은", "ablation은"), ("절제 실험에서", "ablation에서"),
+    # Codex 검토 재현: 띄어 쓴 괄호·서술격 어미·규정 문맥
+    ("기존 정책 (VLA)을 평가했다.", "기존 policy (VLA)를 평가했다."), ("로봇 정책 (동작을 고르는 모델)을 학습했다.", "로봇 policy를 학습했다."),
+    ("로봇 정책(동작을 고르는 모델)이라면 가능하다.", "로봇 policy라면 가능하다."), ("개인정보 처리 정책을 위반했다.", "개인정보 처리 정책을 위반했다."),
+    ("사내 정책을 준수한다.", "사내 정책을 준수한다."),
+    ("정부 정책을", "정부 정책을"), ("보안 정책이", "보안 정책이"), ("정책적", "정책적"), ("학생이 푼 문제", "학생이 푼 문제"), ("학생 모델링", "학생 모델링"),
     # 바꾸면 안 되는 것 — 동사·합성어·식별자·다른 뜻(실측 문맥, Codex 검토 재현)
     ("기억해야 할", "기억해야 할"), ("기억하는", "기억하는"), ("기억력", "기억력"), ("기억나는", "기억나는"), ("기억된", "기억된"),
     ("기준을 잡기 어렵다", "기준을 잡기 어렵다"), ("바로잡기 위해", "바로잡기 위해"), ("균형 잡기 동작을 학습한다", "균형 잡기 동작을 학습한다"),
@@ -192,10 +206,11 @@ def test_cli_prompt_arguments_never_start_with_a_dash(monkeypatch):
     ("<p>에이전트(목표를 받아 일하는 시스템)는</p>", "<p>에이전트는</p>"),
     # 2026-12-09 사용자 추가: 추론 시간·컨텍스트·캐시
     ("추론 시간(모델이 답을 만드는 단계)에 연산을 더 쓴다.", "추론 시간에 연산을 더 쓴다."),
+    ("에이전트(목표를 이루기 위해 도구를 쓰며 작업하는 인공지능)는", "에이전트는"), ("캐시(되풀이하지 않도록 저장해 둔 중간 결과)를", "캐시를"),
     ("추론시간(답을 낼 때)의 탐색", "추론시간의 탐색"),
     ("긴 컨텍스트(모델이 한 번에 보는 입력 범위)를 다룬다.", "긴 컨텍스트를 다룬다."),
     ("KV 캐시(앞 토큰의 계산 결과를 저장한 것)를 줄인다.", "KV 캐시를 줄인다."),
-    ("로봇 정책(관측을 받아 동작을 내는 모델)을 학습한다.", "로봇 정책을 학습한다."),
+    ("로봇 정책(관측을 받아 동작을 내는 모델)을 학습한다.", "로봇 policy를 학습한다."),
     ("시각 언어 행동 모델(카메라 영상과 지시를 받아 동작을 내는 모델)이", "시각 언어 행동 모델이"),
     ("시각-언어-행동 모델(영상·말을 받아 동작을 내는 모델)", "시각-언어-행동 모델"),
 ])
@@ -206,7 +221,12 @@ def test_basic_terms_lose_their_gloss(src, want):
 @pytest.mark.parametrize("src", [
     "메모리(KV cache)를 줄인다.",
     "추론 시간(test-time) 연산",                       # 영어만 든 괄호는 원어 병기라 둔다
-    "로봇 정책(VLA)을 호출 가능한 스킬로 감싸기",          # 약어 병기도 둔다(실제 메일 문구)
+    "로봇 policy(VLA)를 호출 가능한 스킬로 감싸기",          # 약어 병기도 둔다(실제 메일 문구)
+    # 결과·조건이 든 괄호를 풀이로 알고 지우면 논문 내용이 바뀐다(Codex 검토 2026-12-23)
+    "로봇 policy(성공률 80%)와 로봇 policy(성공률 50%)를 비교했다.",
+    "로봇 policy(실물 평가 제외)를 비교했다.",
+    "로봇 policy\n(실제 로봇에서는 검증하지 않았다.)\n결과",
+    "로봇 policy(실제 로봇)를 평가했다.",
     "에이전트 [P1:A](근거)",
     "VLA(카메라 영상과 지시를 받아 동작을 내는 모델)를 쓴다.",
 ])
@@ -215,7 +235,14 @@ def test_gloss_kept_for_other_terms_and_tags(src):
 
 
 def test_prompt_rule_names_the_no_gloss_terms():
-    for word in ("에이전트", "메모리", "런타임", "하네스", "추론 시간", "컨텍스트", "캐시", "로봇 정책", "시각 언어 행동 모델"):
+    for word in ("에이전트", "메모리", "런타임", "하네스", "추론 시간", "컨텍스트", "캐시", "로봇 policy", "시각 언어 행동 모델"):
         assert word in ko_terms.NO_GLOSS
-    assert "기초 용어 에이전트·메모리·런타임·하네스·추론 시간·추론시간·컨텍스트·캐시·로봇 정책·시각 언어 행동 모델" in ko_terms.PROMPT_RULE
+    assert "기초 용어 에이전트·메모리·런타임·하네스·추론 시간·추론시간·컨텍스트·캐시·로봇 policy·시각 언어 행동 모델" in ko_terms.PROMPT_RULE
     assert "에는 괄호 풀이를 붙이지 않는다" in ko_terms.PROMPT_RULE
+
+
+@pytest.mark.parametrize("src", ["에이전트 정책(도구 선택 정책)을 학습한다.", "학생 심사 모델(작은 심사 모델)로 벌점을 준다.", "기억(장기 기억)을 줄인다."])
+def test_fix_twice_is_the_same(src):
+    """서술 저장과 발송이 같은 글을 한 번씩 고친다 — 두 번째에 결과가 달라지면 실패한다."""
+    once = ko_terms.fix(src)
+    assert ko_terms.fix(once) == once and "정책" not in once and "심사 모델" not in once

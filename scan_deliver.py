@@ -53,6 +53,18 @@ def mail_subject(profile_name: str, when: datetime | None = None) -> str:
     return f"[연구 동향 브리핑({field_label(profile_name)})] {day}"
 
 
+def mail_html(view: dict, name: str) -> tuple[str, dict[str, bytes]]:
+    """HTML 본문과 메일에 붙일 그림. 새 양식(mail_brief) 자료가 있으면 새 양식이고, 없거나 그리다 실패하면 옛 양식이다(규칙 6)."""
+    if view.get("_brief"):                                  # 자료가 없으면 새 모듈을 불러오지도 않는다 — 그쪽 고장이 옛 메일을 막지 않게
+        try:
+            import mail_brief
+            if mail_brief.usable(view):
+                return mail_brief.render(view, name, view["_brief"])
+        except Exception as error:  # noqa: BLE001
+            print(f"  [새 양식] 그리기 실패(옛 양식으로 발송): {type(error).__name__}")
+    return digest.generate_digest_html(view, name), {}
+
+
 def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> str:
     """다이제스트를 그 프로필의 수신자에게 보낸다. returns 사람이 읽을 상태 한 줄.
 
@@ -148,8 +160,9 @@ def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> 
             # 평문 파트도 HTML 과 같은 표시 계층(읽는 법 안내·근거 표지 정리 — 2026-10-22)을 거친다. 그전엔 저장 메일 재발송에만 걸려 새 메일의
             # 평문 파트에는 안내가 없었다(Codex 검토 2026-10-23: 활용 항목의 "해석·제안" 안내가 HTML 에만 있었다). 저장 평문(기록)은 그대로다.
             text = digest.readable_mail_text(digest.generate_digest(view, name))
-            digest_html = digest.generate_digest_html(view, name)
-            email_delivery.send_digest_email(text, subject, [recipient], digest_html)
+            digest_html, images = mail_html(view, name)
+            # 그림이 없으면 옛 호출 그대로다
+            email_delivery.send_digest_email(text, subject, [recipient], digest_html, **({"images": images} if images else {}))
             sent += 1
             if view.get('research_assets'):
                 assets_accepted = True
@@ -166,6 +179,14 @@ def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> 
             research_assets.record_sent(profile_id, assets, audience, asset_day, asset_base)
         except Exception:
             print("  [참고 자료] 발송 기록 실패(무시)")
+    # 동향의 '달라진 부분' 은 받은 사람이 있는 글과 견준다 — 못 보낸 날의 글은 기준이 되지 않는다(2026-12-23).
+    if sent and result.get("_trend_day"):
+        try:
+            import brief_trends
+            import mail_brief
+            brief_trends.commit(mail_brief.default_base(), profile_id, result.get("research_trends") or [], result["_trend_day"])
+        except Exception as error:  # noqa: BLE001
+            print(f"  [연구 동향] 이어 쓰기 기준 저장 실패(무시): {type(error).__name__}")
     # 회차 기록(2026-09-16, 운영 화면용) — 실패한 회차도 남긴다. 기록 실패는 발송 결과를 바꾸지 않는다.
     try:
         mail_ledger.record_issue(db_path, issue_id, profile_id, subject, result.get("papers") or [],
