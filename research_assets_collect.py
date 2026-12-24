@@ -545,9 +545,13 @@ def _load_task_stages(hub: Path) -> tuple[dict[tuple[str, str], int], dict[tuple
                         else:
                             mine_wants[task_id] = want
             for row in doc.get("new") or []:
+                if row["stage"] not in STAGE_RANK:
+                    raise ValueError
+                if row["stage"] not in ("지금", "다음"):
+                    continue   # 새로 적은 과업이 끝나면 세션이 단계만 "끝남"으로 바꾼다 — 형식 오류로 보면 그 과제 단계가 통째로 빠졌다(2026-12-22 실측)
                 title, needs = _short(row["title"], 120), _short(row["needs"], 400)
                 queries = [" ".join(q.split()) for q in row["queries"] if isinstance(q, str) and q.strip()][:6]
-                if not title or not needs or not queries or row["stage"] not in ("지금", "다음"):
+                if not title or not needs or not queries:
                     raise ValueError
                 # 번호는 과제 · 제목에서 — 같은 과업이면 주마다 같은 번호라 모은 날 · 시도일 기록이 이어진다
                 task_id = "NEW-" + hashlib.sha256(f"{project}\n{title}".encode("utf-8")).hexdigest()[:6]

@@ -817,6 +817,18 @@ def test_broken_or_unsafe_stage_files_fall_back_to_old_order(tmp_path):
     assert rac.load_task_stages(odd) == ({}, {}, [])
 
 
+def test_finished_new_tasks_are_skipped_without_dropping_the_project(tmp_path):
+    """새로 적은 과업이 끝나 단계만 "끝남"이 되면 그 과업만 빠진다(2026-12-22 실측: agentic-ai 새 과업 3개가 끝나자 그 과제 단계가 통째로 빠졌다).
+    건너뛰기를 지우면 앞쪽 단언이, 모르는 단계까지 건너뛰면 마지막 단언이 실패한다."""
+    live = ROBOT_DOC["new"][0]
+    done = [{**live, "title": f"끝난 과업 {s}", "stage": s} for s in ("끝남", "보류", "범위밖")]
+    ranks, wants, new = rac.load_task_stages(_hub(tmp_path / "a", {**ROBOT_DOC, "new": done + [live]}, None))
+    assert [t.title for t in new] == [live["title"]]
+    assert ranks[(R, "RB-09")] == 0 and wants[(R, "RB-09")] and sum(k[1].startswith("NEW-") for k in ranks) == 1
+    odd = {**ROBOT_DOC, "new": [{**live, "stage": "곧"}]}
+    assert rac.load_task_stages(_hub(tmp_path / "b", odd, None)) == ({}, {}, [])
+
+
 def test_run_uses_stages_from_the_hub(tmp_path, monkeypatch):
     """run() 이 공유 폴더 단계를 읽어 지금 과업부터 모아야 한다(수집 루프에 ranks 를 안 넘기면 실패)."""
     _setup(tmp_path / "data", tasks={"team_robot": [
