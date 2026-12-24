@@ -29,6 +29,16 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
 ① 검색 ② 중복 제거·선별 ③ 본문 확보 ④ 요약 ⑤ 수치 검증 ⑥ 사람 판단 ⑦ 코드 재현
 ⑧ 축적 ⑨ 배달. 새 코드도 이 표기를 따른다.
 
+## 고치기 전에 읽을 상세 문서
+
+2026-12-24 에 이 파일에서 나눴다. **해당 파일을 만지기 전에 그 문서를 연다** — 자동으로 읽히지 않는다. 새 상세도 이 파일이 아니라 거기에 적는다.
+
+| 만지는 것 | 읽을 문서 |
+|---|---|
+| 스케줄·cron·Windows 작업·프로필 순서·주간 관리(`run_daily_scan.sh`·`run_profile_scan.py`·`agent_maintenance.py`·`work_calendar.py`) | `docs/agents/operations.md` |
+| 순위·키워드 매처·용어 후보·arXiv/S2 검색(`profile_scoring`·`research_profile`·`scan_search`·`s2_delta`·`term_*`·`selection`) | `docs/agents/ranking_search.md` |
+| 그 밖의 모듈(요약·재현·메일·동향·참고 자료·리뷰·정찰·피드백·운영 화면) | `docs/agents/modules.md` 의 해당 항목 |
+
 ## 논문 인용·성능 검토
 
 - DOI·arXiv ID와 제목·저자·게재처·연도·버전을 대조한다. 초록만 읽었으면 초록에 근거한 주장으로 한정하고 본문은 미확인으로 둔다. 본문을 인용할 때는 해당 절·표·그림에서 근거를 확인한다. 저자 주장과 자체 해석을 구분한다.
@@ -43,39 +53,11 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
   이름만 참조한다 — `GOOGLE_API_KEY` · `GROQ_API_KEY` · `S2_API_KEY` · `UNPAYWALL_EMAIL`.
   발급처와 용도는 `docs/API_KEYS.md`.
 - MCP 서버: `.venv/bin/python server.py` (stdio). 클라이언트가 띄운다.
-- 운영 화면: `.venv/bin/streamlit run review_app.py` → http://localhost:8501 — 운영 현황(기본)·논문 DB·시스템 세 페이지(2026-09-16 개편,
-  옛 검색·요약·검토 탭 삭제). `.streamlit/config.toml` 이 127.0.0.1 로만 묶는다 — 되돌리기·가중치 저장 버튼이 있고 로그인이 없다.
-- 일일 스캔(cron 진입점): `./run_daily_scan.sh` — **월~금 05:00 KST, 주말·한국 공휴일은 쉰다**(2026-09-20 사용자 결정).
-  판정은 `work_calendar.day_kind()` 하나이고 셸은 그 한 낱말(`skip`·`weekly`·`run`)만 읽는다 — 셸에서 요일을 세면
-  그 판정을 테스트가 실행해 볼 수 없다. **판정이 실패하면 돌린다**(`|| echo run`) — 달력을 못 읽어 메일이 안 가는 것보다
-  한 번 더 가는 게 낫다. 건너뛴 날의 논문은 안 사라진다: 검색 창이 달력이 아니라 `next_since` 델타다. 로그는 `logs/daily_scan.log`.
-- **Windows 작업 스케줄러에도 같은 작업이 있다**(`paper-harness\daily-scan` 매일 05:00, XML 은 `%USERPROFILE%\paper-harness-tasks\`).
-  PC 가 절전이면 WSL cron 은 그 시각을 건너뛴다(2026-09-15 실측) — Windows 작업은 깨어나는 즉시 실행(StartWhenAvailable)하고
-  꺼진 WSL 도 켠다. `WakeToRun=true` 를 켰다(2026-09-18, XML 로 확인). 둘이 겹치면 flock·주차 표지가 한 번만 돌게 한다.
-  같은 날 순차 재실행은 발송 장부가 막는다(05:00 KST 운영일·프로필별 성공 회차, 2026-10-06).
-  지우기: `schtasks.exe /Delete /TN "paper-harness\daily-scan" /F`.
-  **루트 폴더의 옛 `\paper-harness daily scan`(8/29, 콘솔 창을 띄움)이 같이 돌다가 창이 닫히며 10/30 스캔을 죽였다** — 사용자가 지웠다(2026-11-02 확인).
-  같은 시각 작업이 둘이면 먼저 락을 잡은 쪽이 이긴다 — 새로 만들 때 `schtasks /Query /FO LIST | grep paper-harness` 로 하나뿐인지 본다.
-  옛 `paper-harness\weekly-agent`(금 17:00)는 2026-09-19 에 **지웠다** — 주간 관리가 월요일 체인으로 옮겼는데 그게 살아 있으면
-  금요일에도 따로 돌아 설계와 실제 운행이 갈린다. 전원 쪽은 `powercfg /QUERY SCHEME_CURRENT SUB_SLEEP RTCWAKE` 가 AC·DC 모두 1(Enable)이다(2026-09-19 실측).
-- **cron 으로 뜬 실행은 열린 파일 soft 한도가 1024 다**(2026-11-02 실측, Windows 작업은 10240). SQLite 연결이 GC 전까지 안 닫혀 10/23·10/30 에 Errno 24 로
-  메일 일부가 빠졌다. `run_daily_scan.sh` 가 맨 앞에서 `ulimit -n 10240` 으로 올린다(완화). 근본 수정은 같은 날 했다(연결을 닫는 규약, 아래 코드 스타일) —
-  ulimit 줄은 방어로 남긴다(PROGRESS §272).
-- **아침 프로필 순서는 고정이다** — 우리팀 → 에이전트 → 로봇 → 비전(`run_profile_scan.DAILY_ORDER`, 2026-11-06 사용자 결정. 우리팀은 2026-11-29 에
-  기초 논문 리뷰로 바뀌어 일일 스캔에서 빠졌다 — 순서 목록에 남아 있어도 daily 프로필만 돈다). 그날 첫 arXiv 요청이 429 를
-  맞기 쉬워 맨 앞 프로필만 arXiv 를 잃었다(그전 가나다순 맨 앞 team_agent). 첫 바퀴에서 arXiv 가 통째로 실패한 프로필은 S2·요약·발송 전에 멈추고
-  다른 프로필 뒤에 한 번 더 돈다(`scan_search.ARXIV_DEFER`, PROGRESS §275) — 그날은 그 프로필 메일이 맨 뒤로 간다.
-- **주간 관리가 실패하거나 못 돌면 바로 다음 근무일 아침에 한 번만 다시 한다**(`agent_maintenance --catch-up`, 2026-10-01 §202) —
-  실패 행은 다시 잡히고 끝난 상태·applying 은 안 잡힌다. 그보다 늦으면 다음 주간 관리를 기다린다(사용자 결정).
-- **주간 관리는 "월요일"이 아니라 그 주 첫 근무일**(`work_calendar.is_weekly_day`)이다 — 월요일이 공휴일인 주가
-  실제로 있다(2026-10-05 개천절 대체 휴일). 고정이면 그 주 키워드 조정이 통째로 건너뛴다.
-- **주간 관리는 기초 논문 리뷰 프로필을 뺀 모든 프로필에, 일일 스캔은 `schedule='daily'` 프로필에만 돈다.** `agent_maintenance.run_week`·
-  따라잡기·외부 정찰은 `list_adaptive_profiles(db)`(`schedule='base_review'` 만 뺌), `scan_all_profiles` 는 `list_profiles(db, schedule="daily")` 다.
-  `manual` 프로필을 만들면 **메일은 안 가는데 키워드는 매주 자동으로 바뀐다**(2026-09-20 확인). 지금 daily 는 에이전트·로봇·비전 셋이다(2026-11-29).
-- 주간 작업에는 **따로 된 cron 이 없다**(2026-09-19). `db_retention`(백업 뒤 정리) → `agent_maintenance`(헤드리스 Claude 제안 →
-  Codex 판정 → Python 검증·적용)는 `run_daily_scan.sh` 가 **월요일(KST)에 일일 스캔보다 먼저** 같은 flock 안에서 돌린다 —
-  그래야 바꾼 키워드가 그날 아침 검색에 바로 쓰인다(금요일에 바꾸면 신규가 거의 없는 주말을 헛돈다). 실패해도 스캔은 이어진다(규칙 6).
-  `./run_weekly_agent.sh` 는 손으로 돌릴 때만 쓴다(로그 `logs/weekly_agent.log`). 모델 없이 브리프만: `.venv/bin/python agent_maintenance.py --brief-only`.
+- 운영 화면: `.venv/bin/streamlit run review_app.py` → http://localhost:8501 — 개요(기본)·논문·프로필·활동 기록·시스템 다섯 페이지. `.streamlit/config.toml` 이 127.0.0.1 로만 묶는다 — 되돌리기·가중치 저장 버튼이 있고 로그인이 없다.
+- 일일 스캔(cron 진입점): `./run_daily_scan.sh` — 월~금 05:00 KST, 주말·한국 공휴일은 쉰다. 로그는 `logs/daily_scan.log`.
+  Windows 작업 스케줄러에도 같은 작업이 하나 있다 — 같은 시각 작업을 새로 만들지 않는다. 달력 판정이 실패하면 돌린다.
+- 주간 관리는 그 주 첫 근무일에 일일 스캔 안에서 먼저 돈다(따로 된 cron 이 없다). 손으로: `./run_weekly_agent.sh`,
+  모델 없이 브리프만: `.venv/bin/python agent_maintenance.py --brief-only`.
 - **DB 스키마 변경**: 각 모듈의 DDL 은 `schema_guard` 를 통해서만 돈다. 운영 DB(테이블이 있는 파일)에는
   코드 실행만으로 적용되지 않는다 — `.venv/bin/python migrate.py` 로 빠진 것을 보고
   `migrate.py --apply`(WAL 포함 일관 백업 자동)로 적용한다. 새 설치는 `--apply --scope all`. 평가 DB 는
@@ -111,47 +93,17 @@ Codex 는 `~/.claude/CLAUDE.md` 를 읽지 않아서 거기 적으면 못 보기
 
 ## 아키텍처 메모
 
-코드만 보고 유추하기 어려운 것만 적는다. 시스템 개요는 `README.md`(2026-10-01 개정, 모듈 목록은 이 절이 맡는다), 개발 경과는
+코드만 보고 유추하기 어려운 것만 적는다. 시스템 개요는 `README.md`(2026-10-01 개정, 모듈별 메모는 `docs/agents/modules.md`), 개발 경과는
 `docs/HISTORY.md`, 결정 이력은 `docs/PROGRESS.md`.
 
-- `server.py` — MCP 도구 12종. ④ 요약, ⑥ 사람 판단, ⑦ 재현은 이 서버의 일이 아니다.
-- `summarize_engine.py` — ④ 요약 엔진(Gemini 우선/Groq 대체). 긴 논문은 청크로 나눠 전문을 읽는다.
-- `sentence_grounding.py` — ④⑤ 공유. 원문에 `[S번호]` 태그를 붙이고, ⑤ 가 같은 함수로 다시 나눠 대조한다.
-- `verify.py` — ⑤ 수치 검증기. 문자열 대조만 하고 LLM 을 쓰지 않는다. `[S번호]` 가 있으면 그 문장(±1) 안에서만 찾는다.
-- `docker_runner.py` — ⑦ 격리 실행. `reproduce(arxiv_id)` 가 이 저장소의 유일한 자율 재시도 루프다(최대 3회).
-- `digest.py` · `trend_report.py` · `email_delivery.py` — ⑨ 배달.
-- `feedback_links.py`(반응 버튼 서명·수집) → `feedback_weights.py`(매일 스캔 직전 가중치 조정, Python 만) → `agent_maintenance.py`(주 1회 키워드·검색어·
-  제외어 조정). 셋 다 `create_profile` revision 으로 쓰고 origin 이 `feedback`·`agent` 로 갈린다. 에이전트 변경의 검증 규칙(좋아요 근거·관심 밖 반응 제외어 2편 또는 정밀도 Q 3편과 보호 검사·정밀도 제외어 주당 2개·
-  Q 2편에 따른 가중치 하향·사용자 키워드 삭제 금지)은 프롬프트가 아니라 `agent_maintenance.validate` 가 강제한다 — 두 모델이 동의해도 통과 못 한다.
-- `mail_ledger.py`(발송 회차·논문 기록) · `ops_dashboard.py`(운영 화면 자료 — 화면 `review_app.render_research_tab` 은 그리기만) ·
-  `code_ladder.py`(⑦ 코드 단계: 공식→저자 연관→제3자→유사 구현→없음, 유사 구현은 표시만) · `sota_claims.py`(논문 자체 SOTA 주장 문장만, 미검증 표시) →
-  `research_frontier.py`(성능 동향 — `arxiv_tables` 표 셀 → `performance_results` → 관측 DB `frontier_store` → 프로필·날짜마다 최대 5편 `external_evidence` 외부 비교(`research_frontier.MAX_EXTERNAL_PER_DAY`),
-  우열 계산 금지·"관측 범위"만) · `adoption_signals.py`(인용·공식 GitHub·HF — 성능과 섞지 않는 관측값, 판정어 없음).
-- `research_assets.py`(화·목 "참고 자료" 절 — 저장소 `<data>/research_assets/` 의 config·items·sent.jsonl, 운영자만/팀 전체 `audience`) ·
-  `research_assets_collect.py`(주 1회 과업별 GitHub·HF 검색 → 공식 사실 → Claude 선정 → Python 근거 대조 → Codex 사실 대조, `run_daily_scan.sh` 가 **발송 뒤** 부른다.
-  그 주가 끝났어도 안 보낸 ready 가 `max_items` 보다 적은 프로필은 매 근무일 보충한다 — 2026-11-19). 화·목 밖 1회 발송은 config `extra_days`.
-  링크·라이선스·버전은 Python 이 API 값으로만 쓴다 — 모델 출력 스키마에 그 칸이 없다. 과업 목록(`tasks.json`)은 검색 키워드와 섞지 않는다(PROGRESS §271).
-- `base_review.py`(격주 에이전트 기초 논문 리뷰, 2026-11-29 — 옛 '우리팀' 프로필 `team_ai_advance` 가 `schedule='base_review'` 로 받는다) ·
-  `venue_grades.py`(게재처 → 정보과학회 2024 S·A, 원문 `reference/kiise_2024_venues.json`). 에이전트 메일 논문의 S2 참고문헌으로 공통 인용을 세고,
-  Claude(구독 CLI)가 1쪽 정리를 쓰면 Python 이 초록과 대조한다. 정리의 "본문에서 확인할 것" 찾을 곳은 그 논문 arXiv HTML 목차의 절 제목만 쓴다
-  (`fetch_sections` — 절 제목만 모델에 넣고 본문은 안 넣는다, 리다이렉트는 홉마다 arXiv 호스트 검사, conftest 가 `_http_text` 를 막는다, 2026-12-01). 연구실 과제 설명·주제·발송일·JCR Q1 학술지 목록(`jcr_q1`, 근거·확인일 필수)은
-  `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
-  `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
-  (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
-- `external_scout.py` — 주 1회 **검색 바깥** 정찰(GPT 웹검색) → S2 공식 제목·초록으로 신원 확인 → 발견 직전 스캔 기준 놓침 단계 → Claude 검증 →
-  주간 브리프 `E` 근거. 정찰의 평가·순위는 버린다. 외부 근거만으로 키워드를 더하려면 **놓친 외부 논문 2편 이상·가중치 0.7 이하·관심 밖 반응과
-  충돌 없음**(`agent_maintenance.validate`). 최종 정책은 기존 Codex 판정 단계다. `term_discovery` 는 검색 **안쪽** 사각지대 몫이다.
-- **⑨ 동향 서술은 모델이 글이 아니라 구조(JSON)를 낸다**(story-v2, 2026-10-01). `trend_report.parse_story → repair_story → render_story` 가
-  흐름(같은 문제를 다루는 논문 2편 이상, body 가 근거로 부른 논문만, 흐름마다 메일 카드 논문)·주변 신호를 검증하고 소제목·제목 목록을 Python 이 쓴다.
-  고정 절("눈에 띄는 것·갈래·…")을 채우라는 프롬프트로 되돌리지 않는다 — 절마다 논문을 다시 골라 이야기가 끊겼다(§200).
-  **일일 메일 = 연구 흐름 + 핵심 논문(카드), 주간 관리일 메일 = 그 아래 "이번 주 브리프"**(7일 창·자리 밖 용어·외부 정찰·검색 기준 변화, §201).
-  주변 신호는 카드가 아닌 논문만 — 무엇이 핵심인지는 순위 계약이 정한다. 일일 서술에 7일 증감을 다시 넣지 않는다.
-- **S2 검색 시드(`kind='s2_seed'`)를 비워도 S2 가 꺼지지 않는다** — `s2_delta.keywords_for_s2` 가 가중치 1.0 이상 core 로 대신 고른다(구형
-  프로필 하위 호환). 시드가 있으면 core 가중치는 순위만 바꾸고 S2 질의어를 바꾸지 않는다(2026-09-09 분리).
-- `term_hygiene.py` — ②주간·⑨동향 공용 용어 위생. 낱말·구절·우산어 목록과 `reject_reason` 이 여기 하나뿐이다.
-- **⑦ 재현 시작점**: ④⑤ 저장 → ⑦ 재현은 `docker_runner.launch_background()` 로 시작하고, 호출 지점은
-  `batch_summarize._process_paper`(새벽 스캔) **하나**다(옛 검색 화면의 `review_core._summarize_target` 은 2026-09-16 에 파일째 지웠다 —
-  화면이 쓰던 `_relative_time`·`run_async` 만 `ui_helpers.py` 로). 시작점이 흩어지면 같은 논문 재현이 겹친다 — 새 호출 지점을 만들 때는 이 목록을 갱신한다.
+- ① 검색 `scan_search`·`s2_delta` → ② 선별 `profile_scoring`·`selection` → ③④ `batch_summarize`·`summarize_engine` → ⑤ `verify` →
+  ⑦ `docker_runner` → ⑨ `scan_deliver`·`digest`·`mail_brief`·`trend_report`·`email_delivery`. MCP 도구 12종은 `server.py` 다.
+- 피드백: `feedback_links`(수집) → `feedback_weights`(매일 가중치) → `agent_maintenance`(주 1회 키워드). 셋 다 `create_profile` revision 으로 쓴다.
+  에이전트 변경의 검증 규칙은 프롬프트가 아니라 `agent_maintenance.validate` 가 강제한다 — 두 모델이 동의해도 통과 못 한다.
+- 순위는 가중합이 아니라 튜플(`profile_scoring.rank_key`)이다. 선정 경로에 합산 재정렬을 다시 붙이지 않는다 — `test_rank_contract.py` 가 감시한다.
+  매처 뜻을 바꾸면 `RANK_POLICY_VERSION` 을 올린다.
+- 성능 동향은 우열을 계산하지 않고 "관측 범위"만 쓴다. ⑨ 동향 서술은 모델이 구조(JSON)를 내고 Python 이 글을 만든다.
+- ⑦ 재현의 호출 지점은 `batch_summarize._process_paper` 하나다. 늘리면 같은 논문 재현이 겹친다.
 - 검증(`verify.py`)·재현 결과는 문자열 대조·Docker exit code·DB 기록으로 남는다. LLM 은 그 결과를 해석할 수 있지만
   결과 값 자체를 만들지 않는다(CLAUDE.md 규칙 7).
 
@@ -240,30 +192,7 @@ CLAUDE.md 규칙 4·5 의 실행 사실이다.
   없어서 하루치 스캔이 통째로 죽은 적이 있다. 주석을 근거로 "이미 처리됨"이라고 판단하지 말고 코드를 본다.
 - **합성 ID 는 도착할 때의 신원이 아니다.** arXiv 밖 논문은 `pdf-<내용 해시 10자리>` 형태의 ID 를 쓴다.
   `arxiv_id` 컬럼에 들어가지만 arXiv 논문이라는 뜻이 아니다 — 출처는 `papers.source` 컬럼이 가른다.
-- **본문 확보 여부는 관련성이 아니다**(2026-09-11 개정). 그전에는 "초록만 있는 논문이 본문 있는
-  논문의 자리를 먹지 않게" 링크 유무로 내용 자리를 갈랐다(`_eligible_for_content`, 2026-09-06 실측:
-  저널 OA 링크 20편 중 6편만 실제로 열렸다). 그런데 그 문지기가 **상위 관련 논문을 하위 논문 뒤로**
-  보내 "관련성 계층 우선" 계약을 깼다. 초록 정리 경로(§8-41)가 생겨 원래 걱정(자리만 먹고 처리 실패)이
-  사라졌으므로 문지기를 뺐다(docs/ASTRA_PLAN_2026-09-10.md §5.5, PROGRESS §8-86). 지금도 유효한 절반은
-  이것이다 — **본문 확보 실패를 링크 존재로 판단하면 안 된다. 받아본 결과를 믿는다.**
-- **키워드 매처는 낱말 사이에 공백·하이픈류·언더스코어·슬래시·괄호만 허용한다**(match-v2, 2026-09-12).
-  그전엔 통째 escape 라 "large language model (LLM) agents"·"vision--language models"·"MVTec-AD" 를
-  놓쳤다 — 1.0 계층 키워드가 가장 흔한 표기를 못 잡고 있었다. 넓히고 싶어도 `\W+`·`.*` 로 가지
-  않는다(사이에 다른 낱말이 끼면 다른 뜻이다). 정책 버전 `rank-tuple-v1+match-v2`.
-  마지막 낱말 복수는 -s/-es 에 더해 자음 뒤 -y 의 -ies 도 같은 말로 본다(match-v3, 2026-11-02 — 그전엔 "robot policies" 를 못 잡아 주간 관리가
-  근거 있는 상향을 거절했다, PROGRESS §273). 매처 뜻을 바꾸면 `RANK_POLICY_VERSION` 을 올린다 — 건강 점검은 새 버전이 14회·14일 찰 때까지 판정을 쉰다.
-- **용어 후보 필터는 정확 토큰 일치가 아니다**(2026-09-13, §8-108·109). 후보 생성은 `term_hygiene.ngrams`(문장 경계·
-  `reject_reason`·우산어) 하나이고 두 소비자(`trend_report.emerging_terms` · `term_discovery.discover`)가 같이 쓴다(2026-09-14 통일; `rule_advisor` 는 2026-09-16 삭제). 판정용 정규화
-  (하이픈 분리·단수화)와 표시 문자열을 가르고, **낱말 목록(any-token)과 담화 구절, 우산어(all-token)를 합치지
-  않는다** — `state` 를 낱말 목록에 넣으면 `state estimation` 이 죽고(실제로 죽어 있었다), 우산어를 any 로 바꾸면
-  `world model` 이 죽는다. 새 금지어는 재생 픽스처에서 실제로 올라온 것만 넣는다(whack-a-mole 금지).
-- **순위는 가중합이 아니라 튜플이다**(2026-09-11, v2 2026-09-16). `profile_scoring.rank_key` 가
-  `(계층, 3일 날짜 띠, -개념 폭, -날짜, -도메인, 키)` 로 정하고 `priority` 는 설명 필드다. 띠의 기준은 그 스캔의 가장 최신 후보이고(절대 달력 아님),
-  폭은 문자열이 아니라 **개념**(robot/robotic·LLM/LLM-based 변형은 하나)으로 센다 — `rank-tuple-v2+match-v3+band0.1+dateband3+anchor3`(2026-11-02 기준). 선정 경로에 합산
-  재정렬(MMR·자리 상한·문지기)을 다시 붙이면 계약이 깨진다 — `test_rank_contract.py` 가 감시한다.
 - **거짓 성공을 기록하지 않는다.** TSPulse 재현이 실패했는데 성공으로 기록된 사례가 있다(PROGRESS.md).
-- **arXiv 는 OR 항이 많은 질의를 못 받는다**(2026-09-16 실측). 키워드 47개 질의 하나는 36초 뒤 503, 24개씩 둘은 10·15초에 200. `scan_search` 가
-  `ARXIV_TERMS_PER_QUERY`(20)개씩 갈라 던지고 합친다 — 프로필 키워드를 늘릴 때 이 상한을 없애거나 `_arxiv_query_from_core_topics` 하나로 되돌리지 않는다.
 - **테스트가 운영 DB 를 건드릴 수 있다**(2026-09-16 실측). conftest 가 켠 DDL 플래그 아래서 `storage.DB_PATH` 기본값으로 가는 코드는 운영 DB 에
   표를 만들고, 스캔 테스트가 실제 `gh` 검색을 불렀다. 새 모듈은 DB 경로를 인자로 받고, digest 를 부르는 테스트는 격리 픽스처(`isolated_store`)를 쓴다.
   conftest 가 `code_finder.github_search` 를 기본 거부한다 — 검색이 필요한 테스트는 가짜로 덮는다. 참고 자료 수집기는 `code_finder` 를 안 거치고
