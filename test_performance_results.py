@@ -136,3 +136,43 @@ def test_same_figure_two_tables_get_distinct_locators_and_caption_metric_mean_co
            "grid": [["Method", "Airplane", "Mean"], ["Ours", "0.8", "0.9"]]}
     got = pr.table_results([cap], method="", benchmarks=["Real3D-AD"])
     assert [(r["metric"], r["value"]) for r in got] == [("AUROC / Mean", 0.9)]
+
+
+def _values(table: dict, benchmarks: list[str], context: str = "") -> list[tuple]:
+    return [(r["model"], r["metric"], r["value"]) for r in pr.table_results([table], method="Ours", benchmarks=benchmarks, context=context)]
+
+
+def test_block_with_its_own_direction_does_not_take_the_caption_metric():
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 한 표에 성공률과 파지 실패율이 구획으로 나뉜 것을 못 가려 실패율 0 을 성공률 0 으로 저장하면 실패한다
+    (2612.34118 표 1 — 이 논문 값이 성공률 95 와 0 두 벌로 들어가 있었다). 구획 이름이 아는 지표면 버리지 않고 그 지표로 저장한다."""
+    table = lambda block: {"id": "S3.T1", "caption": "Success after 5,000 steps and failures at the grasp on LIBERO", "header_rows": 1,
+                           "grid": [["Success (%) ↑", "LIBERO"], ["Base", "48"], ["Ours", "95"], [block, ""], ["Base", "33"], ["Ours", "0"]]}
+    assert _values(table("Never lifted ↓"), ["LIBERO"]) == [("Base", "Success", 48.0), ("Ours", "Success", 95.0)]
+    assert _values(table("Grasp attempts ↑"), ["LIBERO"]) == [("Base", "Success", 48.0), ("Ours", "Success", 95.0)]     # 방향이 같아도 다른 양이다
+    got = _values(table("Collision Rate ↓"), ["LIBERO"])
+    assert [v for _, m, v in got if m.startswith("Success")] == [48.0, 95.0]
+    assert [(n, v) for n, m, v in got if m.startswith("Collision Rate")] == [("Base", 33.0), ("Ours", 0.0)]
+
+
+@pytest.mark.parametrize("caption", [
+    "Table 1: Statistics of the BrowseComp retrieval datasets.", "Memory index storage (MB) on BrowseComp", "Hyperparameters used for BrowseComp",
+    "Inference time on BrowseComp", "Average latency on BrowseComp"])
+def test_table_that_measures_something_else_does_not_borrow_the_metric_of_the_text(caption: str):
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 설명문이 데이터 통계·저장 공간·설정값·속도라고 밝힌 표의 칸을 본문 지표(nDCG@10)로 저장하면 실패한다
+    (2612.34253 표 1·6, 2612.30082 표 4). 설명문이 그렇게 말하지 않으면 예전처럼 본문 지표를 잇는다 — 둘째 단언이 그쪽을 지킨다."""
+    context = "We report nDCG@10 on BrowseComp."
+    table = lambda text: {"id": "S4.T1", "caption": text, "header_rows": 1, "grid": [["Method", "BrowseComp"], ["BM25", "830"], ["Ours", "912"]]}
+    assert _values(table(caption), ["BrowseComp"], context) == []
+    for normal in ("Main results on BrowseComp", "Table 1: Main results on BrowseComp. Inference time excludes failed runs.",
+                   "Main results on GAIA. Latency is in the appendix."):
+        assert [v for _, m, v in _values(table(normal), ["BrowseComp"], context) if "nDCG" in m] == [830.0, 912.0]
+
+
+def test_caption_lead_sentence_and_its_metric():
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 대문자로 끝나는 첫 문장("… on LIBERO.")을 못 끊어 뒤 문장의 시간 설명 때문에 정상 성능을 버리거나,
+    "vs."·"et al." 에서 끊거나, 시간 표의 뒤 문장에 나온 Accuracy 를 시간 값에 붙이면 실패한다(2026-12-23 Codex 검토)."""
+    assert pr._caption_lead("Table 2: Main results on LIBERO. Inference time excludes failed runs.") == "Main results on LIBERO"
+    assert pr._caption_lead("Ours vs. Baselines by Kim et al. Latency study") == "Ours vs. Baselines by Kim et al. Latency study"
+    table = {"id": "T1", "caption": "Latency (ms) on LIBERO. Accuracy is reported separately.", "header_rows": 1,
+             "grid": [["Method", "LIBERO"], ["Base", "85"], ["Ours", "92"]]}
+    assert _values(table, ["LIBERO"]) == []

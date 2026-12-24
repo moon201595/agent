@@ -45,9 +45,55 @@ TOKEN_SPLIT_RE = re.compile(r"[\s\-‐-―_/]+")     # 공개(2026-09-17) — ag
 _TOKEN_SEP = r"(?:[\s\-‐-―_/]|\(|\))+"
 _Y_PLURAL_RE = re.compile(r"[A-Za-z]+[b-df-hj-np-tv-z]y", re.IGNORECASE)   # 자음 뒤 -y 로 끝나는 3자 이상 낱말 — 복수가 -ies
 
+# 같은 말의 다른 표기(match-v4, 2026-12-23, §298). 어느 쪽을 키워드로 적어도 둘 다 잡는다. 최근 30일 arXiv 의 VLA 논문 494편 가운데 61편은 제목·초록에
+# 약어만 써서 VLA 계층에 못 들었고, 그중 15편은 검색조차 못 했다. 실제로 재 본 쌍만 적는다 — WAM 은 로봇 팔 이름(Barrett WAM)이기도 해서 안 넣었다.
+NOTATIONS: tuple[tuple[str, ...], ...] = (("vision-language-action", "VLA"),)
+_NOTATION_OF = {name.lower(): group for group in NOTATIONS for name in group}
 
-def keyword_pattern(keyword: str) -> re.Pattern:
-    """**키워드 매칭의 유일한 정의**(match-v2). 채점(`match_keywords`·`score_paper`)뿐 아니라 주간 에이전트의 근거 확인
+# 묶음 키워드 "맥락 + 낱말"(match-v4) — 모든 조각이 제목·초록에 있어야 걸린다. 속도·경량화 낱말(pruning·quantization)은 혼자 두면 다른 분야 논문을
+# 끌어온다. 채점에만 쓰고 검색에는 안 보낸다(`is_compound`) — 맥락 쪽 키워드가 이미 그 논문을 찾아온다.
+COMPOUND_SEP = " + "
+# 묶음에서만 넓게 읽는 맥락. "robot policy" 를 키워드로 혼자 쓰면 글자 그대로다. 온디바이스 논문은 VLA 라고 안 쓰는 world-action model·
+# visuomotor policy 쪽이 절반이라(SmolWAM·RTPolicy) 이 계열을 한 이름으로 묶었다.
+_CONTEXTS: dict[str, tuple[str, ...]] = {
+    "robot policy": ("vision-language-action", "world action model", "WAM", "visuomotor", "robot policy", "robotic policy",
+                     "manipulation policy", "diffusion policy", "embodied policy", "robot foundation model"),
+}
+
+
+def notations(keyword: str) -> tuple[str, ...]:
+    """그 키워드의 모든 표기(적은 것 하나뿐이면 그것만) — 검색 질의와 매처가 같은 표를 본다."""
+    return _NOTATION_OF.get(keyword.strip().lower(), (keyword,))
+
+
+def is_compound(keyword: str) -> bool:
+    return COMPOUND_SEP in keyword
+
+
+def _parts(keyword: str) -> list[str]:
+    return [p.strip() for p in keyword.split(COMPOUND_SEP) if p.strip()]
+
+
+class _AllOf:
+    """묶음 키워드의 매처. 부르는 쪽이 쓰는 `search` 만 re.Pattern 과 같다 — 조각이 다 있으면 마지막 조각(낱말)의 매치를 준다.
+    정규식 하나로 합치지 않은 이유: 맥락을 먼저 훑으면 로봇 후보 전부에서 매번 긴 표기 목록을 뒤진다. 드문 낱말부터 보면 거의 다 거기서 끝난다."""
+    __slots__ = ("parts",)
+
+    def __init__(self, parts: list[tuple[re.Pattern, ...]]) -> None:
+        self.parts = parts
+
+    def search(self, text: str) -> re.Match | None:
+        found = None
+        for alternatives in reversed(self.parts):
+            m = next((m for pat in alternatives if (m := pat.search(text))), None)
+            if m is None:
+                return None
+            found = found or m
+        return found
+
+
+def keyword_pattern(keyword: str) -> re.Pattern | _AllOf:
+    """**키워드 매칭의 유일한 정의**(match-v4). 채점(`match_keywords`·`score_paper`)뿐 아니라 주간 에이전트의 근거 확인
     (`agent_maintenance._in_text`)·용어 발견(`term_discovery`)도 이걸 쓴다 — 2026-09-17 에 공개 이름으로 열었다. 두 곳이 다른 매처를 쓰면
     "에이전트가 근거 있다고 본 키워드를 채점기는 못 잡는" 불일치가 생긴다. `term_hygiene` 는 **후보 용어 정규화·우산어** 라 목적이 달라 합치지 않는다.
 
@@ -59,27 +105,35 @@ def keyword_pattern(keyword: str) -> re.Pattern:
     "event cameras", "robot manipulators", "wearable biosensors"처럼 복수로
     쓸 때 통째로 놓친다 — 초록은 대부분 복수형으로 쓰기 때문에 이 누락이
     드물지 않다. 단어 경계는 그대로 유지되므로 오탐은 늘지 않는다.
-    -ies 는 match-v3(2026-11-02)에서 더했다 — 그전엔 "robot policies"·"logical anomalies" 를 못 잡았다."""
+    -ies 는 match-v3(2026-11-02)에서 더했다 — 그전엔 "robot policies"·"logical anomalies" 를 못 잡았다.
+
+    match-v4(2026-12-23, §298): 같은 말의 약어(`NOTATIONS`)와 묶음 키워드("VLA + pruning", `_AllOf`)."""
     pat = _WORD_RE_CACHE.get(keyword)
     if pat is None:
-        # match-v2(2026-09-12, §8-99). 키워드를 낱말로 나누고 낱말 사이에 **제한된 구분자**만
-        # 허용한다 — 공백·하이픈류·언더스코어·슬래시·괄호. 그전에는 re.escape(키워드) 통째라
-        # "vision language models"·"vision--language models"·"large language model (LLM) agents"·
-        # "MVTec-AD"·"digital-twin" 을 못 잡았다. 탐색 차선(§8-98)이 찾아냈고 offline 재생으로
-        # 관측 947편에서 56편이 새로 잡혔는데 전부 진양성이었다(오탐 0). `.*`나 `\W+` 같은
-        # 넓은 허용은 안 한다 — 사이에 다른 낱말이 끼면 여전히 안 잡힌다.
-        tokens = [t for t in TOKEN_SPLIT_RE.split(keyword) if t]
-        if tokens and _Y_PLURAL_RE.fullmatch(tokens[-1]):
-            # match-v3(2026-11-02, §273). 자음 뒤 -y 는 복수가 -ies 다 — `(?:es|s)?` 만 붙이면 "robot policies"·"logical anomalies"·
-            # "smart factories" 를 통째로 놓쳤다. 10/20 주간 관리에서 '더 보고 싶음' 반응이 있던 robot policy 상향이 이 때문에 근거 없음으로
-            # 거절됐다(§269). 모음 뒤 -y(key→keys)는 아래의 -s 로 된다.
-            stems = [re.escape(t) for t in tokens[:-1]] + [re.escape(tokens[-1][:-1]) + "(?:y|ies)"]
-            pat = re.compile(r"\b" + _TOKEN_SEP.join(stems) + r"\b", re.IGNORECASE)
+        if is_compound(keyword):
+            pat = _AllOf([tuple(keyword_pattern(t) for t in _CONTEXTS.get(part.lower(), (part,))) for part in _parts(keyword)])
         else:
-            body = _TOKEN_SEP.join(re.escape(t) for t in tokens) if tokens else re.escape(keyword)
-            pat = re.compile(r"\b" + body + r"(?:es|s)?\b", re.IGNORECASE)
+            pat = re.compile("|".join(_phrase_regex(name) for name in notations(keyword)), re.IGNORECASE)
         _WORD_RE_CACHE[keyword] = pat
     return pat
+
+
+def _phrase_regex(phrase: str) -> str:
+    # match-v2(2026-09-12, §8-99). 키워드를 낱말로 나누고 낱말 사이에 **제한된 구분자**만
+    # 허용한다 — 공백·하이픈류·언더스코어·슬래시·괄호. 그전에는 re.escape(키워드) 통째라
+    # "vision language models"·"vision--language models"·"large language model (LLM) agents"·
+    # "MVTec-AD"·"digital-twin" 을 못 잡았다. 탐색 차선(§8-98)이 찾아냈고 offline 재생으로
+    # 관측 947편에서 56편이 새로 잡혔는데 전부 진양성이었다(오탐 0). `.*`나 `\W+` 같은
+    # 넓은 허용은 안 한다 — 사이에 다른 낱말이 끼면 여전히 안 잡힌다.
+    tokens = [t for t in TOKEN_SPLIT_RE.split(phrase) if t]
+    if tokens and _Y_PLURAL_RE.fullmatch(tokens[-1]):
+        # match-v3(2026-11-02, §273). 자음 뒤 -y 는 복수가 -ies 다 — `(?:es|s)?` 만 붙이면 "robot policies"·"logical anomalies"·
+        # "smart factories" 를 통째로 놓쳤다. 10/20 주간 관리에서 '더 보고 싶음' 반응이 있던 robot policy 상향이 이 때문에 근거 없음으로
+        # 거절됐다(§269). 모음 뒤 -y(key→keys)는 아래의 -s 로 된다.
+        stems = [re.escape(t) for t in tokens[:-1]] + [re.escape(tokens[-1][:-1]) + "(?:y|ies)"]
+        return r"\b" + _TOKEN_SEP.join(stems) + r"\b"
+    body = _TOKEN_SEP.join(re.escape(t) for t in tokens) if tokens else re.escape(phrase)
+    return r"\b" + body + r"(?:es|s)?\b"
 
 
 
@@ -347,7 +401,7 @@ _CONCEPT_FOLDS = (
 
 def concept_key(keyword: str) -> str:
     """키워드의 개념 키 — 표기 변형(하이픈·robotic·-based·large language model)을 접은 소문자 문자열."""
-    k = keyword.lower()
+    k = notations(keyword)[0].lower()
     for pat, rep in _CONCEPT_FOLDS:
         k = pat.sub(rep, k)
     return re.sub(r"[\s\-‐-―_/]+", " ", k).strip()
@@ -418,13 +472,22 @@ _POLYSEMY_GUARDS: dict[str, tuple[str, ...]] = {
         r"vehicles?", r"locomotion", r"control(?:ler|lers)?", r"reinforcement learning",
         r"planning", r"imitation", r"sim-to-real", r"simulat\w*", r"digital twin",
     ),
+    # 약어 VLA 는 전파 망원경(Very Large Array)이기도 하다(2026-12-23). 최근 30일 arXiv 로 재면 천문 17편은 전부 걸러지고 약어만 쓴 61편은 59편이
+    # 통과했다 — 못 넘은 둘은 시점 예측 벤치마크와 환경 변화 탐지로, 로봇 VLA 가 아니었다. 전체 이름을 쓴 논문은 "action" 이 있어 늘 통과한다.
+    "vision-language-action": (
+        r"robot\w*", r"manipulat\w*", r"polic(?:y|ies)", r"embodied", r"driving", r"navigation", r"vision-language", r"actions?",
+    ),
 }
 
 _GUARD_RE_CACHE: dict[str, re.Pattern] = {}
 
 
 def _passes_polysemy_guard(keyword: str, text: str) -> bool:
-    guards = _POLYSEMY_GUARDS.get(keyword.lower())
+    if is_compound(keyword):      # 묶음의 낱말도 같은 가드를 탄다 — 행동 토큰을 벡터 양자화하는 논문이 "VLA + quantization" 으로 경량화가 되지 않게
+        # 넓게 읽는 맥락은 **실제로 걸린 표현**이 가드를 넘어야 한다 — 그냥 건너뛰면 전파 망원경 VLA 논문이 "robot policy" 맥락이 된다(Codex 검토)
+        return all(any(_passes_polysemy_guard(name, text) and keyword_pattern(name).search(text) for name in _CONTEXTS.get(part.lower(), (part,)))
+                   for part in _parts(keyword))
+    guards = _POLYSEMY_GUARDS.get(notations(keyword)[0].lower())
     if not guards:
         return True
     pat = _GUARD_RE_CACHE.get(keyword)
@@ -485,9 +548,16 @@ def _drop_subsumed(hits: list[str]) -> list[str]:
     본문의 **다른 자리에도** 따로 나왔을 수는 있지만, 그걸 구분하려면
     매칭 위치를 추적해야 하고 그 복잡도가 얻는 것보다 크다 — 그리고 안전한
     쪽으로 틀린다(점수를 부풀리지 않는 쪽).
+
+    **서로를 품는 두 표기는 앞의 것만 남긴다**(2026-12-23, §298). 비전 프로필의 'MVTec AD' 와 'MVTec-AD' 는 매처가 같은 말로 읽어 서로를
+    품는다. 그전엔 둘 다 빠져서, 그 표기를 쓴 후보 80편이 적중을 잃고 3편은 무적중으로 탈락했다.
     """
-    return [h for h in hits
-            if not any(h != o and keyword_pattern(h).search(o) for o in hits)]
+    def inside(short: str, long: str) -> bool:
+        # 묶음은 이어진 문구가 아니라 두 조건이다 — "VLA + pruning" 이 걸렸다고 "vision-language-action" 을 지우면 개념 하나가 사라진다.
+        return (is_compound(short) or not is_compound(long)) and bool(keyword_pattern(short).search(long))
+
+    return [h for i, h in enumerate(hits)
+            if not any(h != o and inside(h, o) and (j < i or not inside(o, h)) for j, o in enumerate(hits))]
 
 
 def core_hits_with_weight(paper: dict, profile: dict) -> tuple[list[str], float, float]:

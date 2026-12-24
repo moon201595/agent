@@ -11,20 +11,24 @@ CREATE TABLE IF NOT EXISTS).
 행 단위로 둬야 그때 added_by/approved_at 같은 컬럼을 얹기 쉽다.
 
 search_runs로 "마지막에 어디까지 봤는지"를 기록한다(§3, "빠진 논문" 문제).
-다음 실행이 봐야 할 since 시각은 이 이력에서 결정된다 — 마지막 실행이
+arXiv 는 다음 실행이 봐야 할 시각이 이 이력에서 결정된다 — 마지막 실행이
 done이면 그 실행의 window_to부터, partial/failed면 그 실행의 window_from을
-그대로 다시 본다(그 구간을 다 못 봤을 수 있으니 앞당기지 않는다).
+그대로 다시 본다(그 구간을 다 못 봤을 수 있으니 앞당기지 않는다). 거슬러 가는
+데에는 상한이 있고, S2 는 이력과 무관하게 늘 최근 21일을 본다(`search_start`).
 """
 
 from __future__ import annotations
 
 from contextlib import closing
 
+import json
 import sqlite3
 import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import time_policy
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS profiles (
@@ -90,6 +94,16 @@ CREATE TABLE IF NOT EXISTS search_runs (
 # 구간을 다시 조회하는 비용은 arXiv 페이지 요청 몇 번뿐이고, LLM 비용은
 # 0 이다 — 이미 요약된 논문은 랭킹 전에 빠지기 때문이다(scan_profile).
 REINDEX_SAFETY_DAYS = 5
+
+# arXiv 검색이 뒤로 물러나는 최대 일수(2026-12-23, §298). 끝까지 못 받은 실행은 같은 창을 다시 보는데(partial → window_from), 상한이 없으니
+# 며칠 연속 partial 이면 창이 계속 길어지고, 긴 창은 쪽수가 늘어 다시 partial 이 된다. 에이전트는 10/15 에 멈춰 12/23 에 69일치 10,138편을 받았고,
+# 12/14 부터는 그 부하 뒤의 429·500 으로 키워드 묶음이 통째로 빠졌다. arXiv 후보의 90% 는 게재 뒤 5~8일 안에 처음 보였다(11/02 이후 1.7만 편).
+ARXIV_MAX_LOOKBACK_DAYS = 14
+
+# S2 는 지난 실행을 이어받지 않고 늘 최근 이만큼을 본다(2026-12-23, §298). S2 는 창 안에서 **관련도 순 앞 300편**만 주므로 창이 길수록 오래된 논문이
+# 자리를 차지하고(에이전트 'agentic AI' 7만 편 중 300편), 예산 300초를 거의 매일 다 써 partial 이라 이어받기는 시작일을 붙잡아 두기만 했다.
+# 21일: 저널은 S2 에 늦게 실린다 — 비전의 arXiv 밖 논문은 게재 14일 뒤에 처음 보인 것이 10%, 21일 뒤는 2% 였다.
+S2_WINDOW_DAYS = 21
 
 # 새 프로필의 다이제스트 편수 기본값. 8은 너무 많다는 사용자 결정(2026-09-17) — 운영 중인 프로필 넷은 이미 5다.
 DEFAULT_MAX_ITEMS = 5
@@ -508,6 +522,35 @@ def bootstrap_keyword_events(db_path: Path, profile_id: str) -> int:
         return _record_keyword_events(con, profile_id, rev, _now(), active, current, "bootstrap",
                                       "이관 대조에서 발견된 불일치 보정",
                                       restore_from=legacy_provenance(db_path, profile_id, current - active))
+
+
+def recently_added(db_path: Path, profile_id: str, since: str) -> dict[tuple[str, str], str]:
+    """`since`(UTC ISO) 뒤에 더한 키워드 → 더한 날(KST). 적중 수는 **그때 저장한** core_hits 를 세므로 더하기 전 논문은 빠진다 —
+    어제 더한 키워드의 "28일 적중 0" 은 안 쓰인다는 뜻이 아니다(2026-12-23, 묶음 키워드 23개를 더한 날 전부 0 이었다). 첫 revision 과
+    이관 기록(bootstrap)은 더한 날이 아니라 기록을 시작한 날이라 뺀다."""
+    out: dict[tuple[str, str], str] = {}
+    with closing(sqlite3.connect(db_path)) as con, con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='profile_keyword_events'").fetchone():
+            return out
+        for kw, kind, at in con.execute(
+                "SELECT keyword, kind, created_at FROM profile_keyword_events WHERE profile_id=? AND change='added' AND revision > 1 "
+                "AND actor_origin != 'bootstrap' AND created_at >= ? ORDER BY event_id", (profile_id, since)):
+            out[(kw, kind)] = datetime.fromisoformat(at).astimezone(time_policy.KST).date().isoformat()
+    return out
+
+
+def seeds_last_tried(db_path: Path, profile_id: str, scans: int = 60) -> dict[str, str]:
+    """S2 시드 → 마지막으로 **부른** 스캔 시각. 예산이 끝나 못 부른 것(not_attempted)은 세지 않는다. 실패한 호출은 부른 것이다 — 안 그러면
+    늘 실패하는 시드 하나가 맨 앞에서 예산을 계속 쓴다."""
+    out: dict[str, str] = {}
+    with closing(sqlite3.connect(db_path)) as con, con:
+        rows = con.execute("SELECT started_at, seed_attempts FROM scan_runs WHERE profile_id=? AND seed_attempts IS NOT NULL "
+                           "ORDER BY started_at DESC LIMIT ?", (profile_id, scans)).fetchall()
+    for at, raw in rows:
+        for x in json.loads(raw):
+            if x.get("status") != "not_attempted":
+                out.setdefault(x["keyword"], at)
+    return out
 
 
 def legacy_provenance(db_path: Path, profile_id: str, keys: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
@@ -936,6 +979,19 @@ def next_since(db_path: Path, profile_id: str, source: str = "arxiv",
     return min(cursor, now - timedelta(days=REINDEX_SAFETY_DAYS))
 
 
+def search_start(db_path: Path, profile_id: str, source: str, signature: str | None = None) -> tuple[datetime, datetime | None]:
+    """이번 스캔이 그 소스에서 볼 시작 시각과, 상한 때문에 **더 쫓지 않기로 한** 옛 시작 시각(없으면 None).
+
+    소스마다 따로 정한다(2026-12-23, §298). 그전엔 둘 중 뒤처진 쪽에 함께 맞췄는데(§8-76), S2 가 거의 매일 partial 이라 arXiv 까지 옛 날짜에 묶였다 —
+    못 본 구간을 지키려던 규칙이 매일 두 달 치를 다시 받게 만들어, 정작 오늘 것을 429 로 놓치게 했다. S2 가 놓친 구간은 21일 고정 창이 덮는다."""
+    now = datetime.now(timezone.utc)
+    if source == "s2":
+        return now - timedelta(days=S2_WINDOW_DAYS), None
+    start = next_since(db_path, profile_id, source, signature=signature)
+    oldest = now - timedelta(days=ARXIV_MAX_LOOKBACK_DAYS)
+    return (start, None) if start >= oldest else (oldest, start)
+
+
 # ① 후보 기록의 결말. 다이제스트의 어느 자리로 갔는지, 혹은 왜 안 갔는지.
 OUTCOME_CONTENT = "content"          # 내용 자리 — 요약/초록 정리가 실렸다
 OUTCOME_TITLE_ONLY = "title_only"    # 각주 자리 (렌더링은 §8-68 로 빠졌다)
@@ -1001,7 +1057,9 @@ def record_candidates(
 # 순위 튜플은 v1 그대로이고(§8-86) 키워드 매처가 match-v2 로 바뀌었다(§8-99) — 적격·적중의
 # 뜻이 바뀌므로 정책 버전을 올린다. 관측 행의 policy_version 으로 전후를 가른다.
 # match-v3(2026-11-02, §273): 자음 뒤 -y 의 복수 -ies 를 같은 키워드로 본다 — 적중의 뜻이 바뀌므로 올린다.
-RANK_POLICY_VERSION = "rank-tuple-v2+match-v3+band0.1+dateband3+anchor3"   # 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
+# match-v4(2026-12-23, §298): "vision-language-action" 이 약어 VLA 도 잡고, 묶음 키워드("VLA + pruning")가 생겼고, 서로를 품는 두 표기("MVTec AD"·
+# "MVTec-AD")를 둘 다 지우던 것을 고쳤다 — 셋 다 적중의 뜻을 바꾼다.
+RANK_POLICY_VERSION = "rank-tuple-v2+match-v4+band0.1+dateband3+anchor3"   # 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
 
 # 관측의 탈락 사유. outcome 만으로는 "왜"가 안 보인다.
 FILTER_EXCLUDE_HIT = "exclude_hit"       # 제외어 적중

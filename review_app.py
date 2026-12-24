@@ -267,6 +267,7 @@ def _render_profile_form(db_path, existing: dict | None) -> None:
         "핵심 키워드 (한 줄에 하나 — 쉼표도 됨. OR 조건, 하나만 걸려도 후보)",
         value="\n".join(existing["core_topics"]) if existing else "",
         key=f"{key_prefix}_core", height=240,
+        help="`VLA + pruning` 처럼 앞뒤를 띄운 + 로 묶으면 두 말이 함께 나온 논문만 잡는다. 묶음은 순위에만 쓰고 검색에는 안 보낸다.",
     )
     target_domain = st.text_input(
         "관심 도메인 (콤마로 구분, 있으면 가점만 — 필수 아님)",
@@ -483,7 +484,8 @@ def _render_keywords(db_path, pid: str) -> None:
     if core:
         df = pd.DataFrame([{
             "키워드": r["term"], "가중치": r["weight"],
-            "변화": ("—" if r["first_weight"] is None or abs(r["first_weight"] - r["weight"]) < 1e-9
+            "변화": (f"{r['added_on'][5:].replace('-', '/')} 추가" if r["added_on"] and abs((r["first_weight"] or r["weight"]) - r["weight"]) < 1e-9
+                    else "—" if r["first_weight"] is None or abs(r["first_weight"] - r["weight"]) < 1e-9
                     else f"{r['first_weight']:g} → {r['weight']:g}"),
             "출처": _ORIGIN_SHORT.get(r["origin"], r["origin"]), "최근 28일 적중": r["hits_28d"],
             "긍정 반응": r["more"] + r["useful"], "부정 반응": r["out"],
@@ -496,7 +498,7 @@ def _render_keywords(db_path, pid: str) -> None:
             disabled=[c for c in df.columns if c != "가중치"],
             column_config={"가중치": st.column_config.NumberColumn(format="%.2f", min_value=0.35, max_value=2.0, step=0.05,
                                                                  help="0.35~2.0. 0.1 구간이 순위 계층이다(1.0·0.6·0.4 …)"),
-                           "최근 28일 적중": st.column_config.NumberColumn(help="최근 28일 후보 관측에서 이 키워드에 걸린 논문 수")})
+                           "최근 28일 적중": st.column_config.NumberColumn(help="최근 28일 후보 관측에서 이 키워드에 걸린 논문 수. 그 사이 더한 키워드는 더한 날 뒤만 센다")})
         changed = {row["키워드"]: float(row["가중치"]) for row in edited.to_dict("records")
                    if row["가중치"] is not None and abs(float(row["가중치"]) - float(original[row["키워드"]])) > 1e-9}
         if changed:

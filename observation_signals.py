@@ -69,10 +69,9 @@ def reserve_terms(db: Path, profile_id: str, scan_id: str | None = None,
         counts.update(set(term_hygiene.ngrams(f"{title or ''}. {abstract}")))
     candidates = {term for term, n in counts.items()
                   if n >= min_papers and not term_hygiene.overlaps_known(term, known)}
-    # trend_report._subsumed 와 같은 토큰열 판정으로 부분 문자열 오인을 막는다.
-    terms = {term for term in candidates if not any(
-        term != other and term_hygiene.token_sequence_contains(other, term)
-        for other in candidates)}
+    # 포함 관계는 trend_report 와 같은 색인으로 뺀다 — 후보끼리 전부 견주면 후보 수의 제곱만큼 걸린다(2026-12-23).
+    import trend_report
+    terms = candidates - trend_report._subsumed_terms(candidates)
     ranked = sorted(terms, key=lambda term: (-counts[term], term))
     return {"count": len(rows), "terms": [(term, counts[term]) for term in ranked[:top_n]]}
 

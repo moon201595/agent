@@ -148,3 +148,15 @@ def test_project_page_is_boilerplate_but_technical_terms_survive():
     assert th.reject_reason(["project", "website"]) == "boilerplate_phrase"
     assert th.reject_reason(["ground", "truth"]) is None
     assert th.reject_reason(["inference", "time"]) is None
+
+
+def test_overlap_index_checks_both_directions_and_only_whole_words():
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 색인(2026-12-23)이 한쪽 방향만 보거나, 낱말 경계·순서·이어짐을 안 따지거나, 앞서 본 아는 말 묶음의
+    색인을 다른 묶음에 쓰면 실패한다. 기대값은 정의(연속 토큰열 포함, 양방향)대로 손으로 적었다."""
+    known = {"conditional flow matching", "vla"}
+    assert H.overlaps_known("flow matching", known)                    # 후보가 아는 말 안에
+    assert H.overlaps_known("efficient vla inference", known)          # 아는 말이 후보 안에
+    assert not H.overlaps_known("conditional matching", known)         # 이어져 있지 않다
+    assert not H.overlaps_known("matching flow", known)                # 순서가 다르다
+    assert not H.overlaps_known("", known) and not H.overlaps_known("flow", set()) and not H.overlaps_known("flow", {""})
+    assert not H.overlaps_known("flow matching", {"vla"})

@@ -267,6 +267,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
     start, end = now - timedelta(days=LOOKBACK_DAYS), now
     since = start.isoformat()
     origins = _origins(db, profile_id)
+    added = research_profile.recently_added(db, profile_id, since)
     texts: dict[str, str] = {}
 
     with closing(sqlite3.connect(db)) as con, con:
@@ -284,7 +285,8 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
             kid = f"K{i}"
             keyword_ids[kid] = kw
             core.append({"id": kid, "term": kw, "weight": round(profile["core_weights"].get(kw, 1.0), 3),
-                         "origin": origins.get((kw.lower(), "core"), "user"), "hits_28d": len(hits.get(kw.lower(), ()))})
+                         "origin": origins.get((kw.lower(), "core"), "user"), "hits_28d": len(hits.get(kw.lower(), ())),
+                         **({"counted_from": added[(kw.lower(), "core")]} if (kw.lower(), "core") in added else {})})
 
         all_rows = feedback_links.valid_reactions(db, profile_id)
         counts = _latest_reactions(all_rows, since)
@@ -451,7 +453,7 @@ def _precision_evidence(db: Path, profile_id: str, now: datetime, reactions: lis
 
 # ── 검증 ────────────────────────────────────────────────────────────────────
 def _in_text(term: str, text: str) -> bool:
-    """채점기와 **같은** 매처(match-v2)로 근거 논문 본문에서 찾는다 — 규칙이 둘이면 "근거 있음"과 "적중" 이 어긋난다."""
+    """채점기와 **같은** 매처로 근거 논문 본문에서 찾는다 — 규칙이 둘이면 "근거 있음"과 "적중" 이 어긋난다."""
     return bool(profile_scoring.keyword_pattern(term).search(text or ""))
 
 
@@ -594,8 +596,10 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
                 reject(a, "already_known"); continue
             if term_hygiene.is_umbrella(term):
                 reject(a, "umbrella_term"); continue
-            if any(term_hygiene.token_sequence_contains(_norm_term(term), _norm_term(k)) for k in core):
-                reject(a, "narrower_than_core"); continue   # 이미 그 키워드가 잡는 논문이다
+            if profile_scoring.is_compound(term):
+                reject(a, "compound_is_user_only"); continue   # 묶음은 검색을 넓히지 않고 순위만 올린다 — 사용자가 정한 것의 가중치만 조정한다(2026-12-23)
+            if any(term_hygiene.token_sequence_contains(_norm_term(term), _norm_term(name)) for k in core for name in profile_scoring.notations(k)):
+                reject(a, "narrower_than_core"); continue   # 이미 그 키워드가 잡는 논문이다(약어 표기 포함)
             if term_hygiene.overlaps_known(_norm_term(term), {_norm_term(x) for x in exclude}):
                 reject(a, "overlaps_exclude"); continue
             if not any(e in brief.texts and _in_text(term, brief.texts[e]) for e in ev):
@@ -653,6 +657,8 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
         elif op == "add_seed":
             if find(seeds, term):
                 reject(a, "already_seed"); continue
+            if profile_scoring.is_compound(term):
+                reject(a, "compound_is_user_only"); continue   # 묶음은 검색에 안 보낸다 — 시드로 받으면 자리만 차지한다(2026-12-23)
             if _axis_stopped(brief, term):                 # 관심 밖으로 멈춘 방향으로 검색을 넓히지 않는다(2026-10-12 Codex 검토)
                 reject(a, "conflicts_axis_reaction"); continue
             if not known_core:
@@ -672,7 +678,9 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
         elif op == "add_exclude":
             if find(exclude, term) or known_core:
                 reject(a, "already_known"); continue
-            if term_hygiene.overlaps_known(_norm_term(term), {_norm_term(k) for k in [*core, *target, *seeds]}):
+            # 제외 매처도 약어를 같은 말로 본다 — "VLA" 를 제외하면 vision-language-action 논문이 전부 빠진다(2026-12-23 Codex 검토)
+            guarded = {_norm_term(name) for k in [*core, *target, *seeds] for name in profile_scoring.notations(k)}
+            if any(term_hygiene.overlaps_known(_norm_term(name), guarded) for name in profile_scoring.notations(term)):
                 reject(a, "overlaps_core"); continue
             out_ev = [e for e in ev if e in brief.reactions and brief.reactions[e]["out"] > 0 and _in_text(term, brief.texts[e])]
             if not out_ev:

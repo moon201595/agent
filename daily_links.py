@@ -17,6 +17,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import profile_scoring
+
 ADDED_WINDOW_DAYS = 7
 _ORIGIN = {"agent": "주간 관리", "feedback": "반응", "user": "사용자", "rollback": "되돌리기"}
 
@@ -33,7 +35,9 @@ def _ro(db: Path) -> sqlite3.Connection:
 
 
 def added_keywords(db: Path, profile_id: str, now: datetime) -> list[dict]:
-    """최근 7일 안에 더해진 검색어(핵심어·검색 시드) — [{keyword, origin}]. 그 뒤 다시 지워졌으면 뺀다."""
+    """최근 7일 안에 더해진 검색어(핵심어·검색 시드) — [{keyword, origin}]. 그 뒤 다시 지워졌으면 뺀다.
+    묶음 키워드("VLA + pruning")는 검색에 안 쓰는 순위 기준이라 뺀다(2026-12-23) — "더해진 검색어" 로 알리면 틀리고, 여럿을 한꺼번에 넣은 주에는
+    같은 문장이 논문마다 줄줄이 붙는다."""
     since = (now - timedelta(days=ADDED_WINDOW_DAYS)).isoformat()
     with closing(_ro(db)) as con, con:
         rows = con.execute("SELECT keyword, kind, change, actor_origin FROM profile_keyword_events WHERE profile_id=? "
@@ -43,6 +47,8 @@ def added_keywords(db: Path, profile_id: str, now: datetime) -> list[dict]:
     # 종류까지 키로 둔다 — 같은 문자열의 검색 시드 삭제가 핵심어 추가를 지우면 안 된다(Codex 독립 검토 P2).
     state: dict[tuple[str, str], dict] = {}
     for keyword, kind, change, origin in rows:
+        if profile_scoring.is_compound(keyword):
+            continue
         key = (keyword.lower(), kind)
         if change == "added":
             state[key] = {"keyword": keyword, "kind": kind, "origin": _ORIGIN.get(origin, origin or "")}

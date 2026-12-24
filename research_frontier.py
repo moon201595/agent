@@ -122,7 +122,10 @@ def _references(results: list[dict], main: dict, method: str, tables: list[dict]
     blocks = pr.row_blocks(table)
     own_blocks: set[str] = set()
     current, pending = "", False
+    again = set(table.get("reheads") or ())                # 다시 나온 머리 행의 "Ours" 는 열 이름이다 — 자기 행으로 세면 뒤 구획이 참고에서 빠진다
     for row in range(table.get("header_rows") or 0, len(table.get("grid") or [])):
+        if row in again:
+            continue
         if row in blocks:
             current = blocks[row][0]
             if pending:
@@ -138,10 +141,10 @@ def _references(results: list[dict], main: dict, method: str, tables: list[dict]
             if not all(c.strip() == first for c in table["grid"][row][1:]):
                 own_blocks.add(current)
             pending = True
-    col = cell.partition("c")[2]
+    column = lambda ref: pr.column_id(table, *map(int, ref.split("c")))     # 다시 나온 머리 아래의 같은 번호 열은 다른 열이다
     best: dict[str, dict] = {}
     for r in results:
-        if (r["own"] or r["locator"].partition(":r")[0] != table_ref or r["locator"].partition(":r")[2].partition("c")[2] != col
+        if (r["own"] or r["locator"].partition(":r")[0] != table_ref or column(r["locator"].partition(":r")[2]) != column(cell)
                 or r.get("bench_key") != main.get("bench_key") or r.get("metric_key") != main.get("metric_key")
                 or r.get("block_id", "") in own_blocks                         # 대표값의 구획도 자기 행이 있어 여기서 빠진다
                 or re.search(r"(?i)\bours\b|\bproposed\b|\bw/|\bwithout\b", r["model"])):

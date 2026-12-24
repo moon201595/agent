@@ -211,6 +211,7 @@ def keyword_table(db: Path, profile_id: str, now: datetime | None = None) -> lis
     since = (now - timedelta(days=HIT_WINDOW_DAYS)).isoformat()
     origins = agent_maintenance._origins(db, profile_id)
     history = weight_history(db, profile_id)
+    added = research_profile.recently_added(db, profile_id, since)
     with closing(_ro(db)) as con, con:
         con.row_factory = sqlite3.Row
         hits: dict[str, set[str]] = {}
@@ -243,6 +244,7 @@ def keyword_table(db: Path, profile_id: str, now: datetime | None = None) -> lis
                 "more": rc["more"], "useful": rc["useful"], "out": rc["out"],
                 "first_weight": hist[0][2] if hist else None,
                 "since_revision": hist[0][1] if hist else None,
+                "added_on": added.get((term.lower(), kind)),
                 "history": hist,
             })
     return rows

@@ -4,6 +4,7 @@ research_profile은 임시 SQLite로 실제 로직 그대로 돈다. 네트워�
 import http_client
 import storage
 import asyncio
+import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
@@ -1458,11 +1459,10 @@ def test_arxiv_parser_records_where_the_paper_came_from():
     assert papers[0]["arxiv_id"] == "2609.01234"
 
 
-# ------------------------------------------- §8-76 S2 가 놓친 구간 (2026-09-08)
+# ------------------------------------------- 소스별 검색 창 (2026-12-23, §298)
 #
-# 검색 창의 시작 시각이 arXiv 이력에서만 나왔다(`next_since` 의 source 기본값).
-# S2 가 partial·failed 로 끝나도 창은 arXiv 기준으로 전진해서, **S2 가 못 본
-# 구간이 어디에도 남지 않았다.** 5일 안전 창이 우연히 덮어 주고 있었을 뿐이다.
+# 2026-09-08(§8-76)부터는 두 소스 중 뒤처진 쪽에 창을 함께 맞췄다. S2 가 거의 매일 partial 이라 arXiv 까지 옛 날짜에 묶여 에이전트 프로필이
+# 매일 69일치 1만 편을 받았고, 그 부하 뒤로 429 가 나 정작 그날 것을 놓쳤다. 이제 arXiv 는 자기 이력만 이어받고(최대 14일), S2 는 늘 최근 21일이다.
 
 
 def _seed_run(db_path, source, status, w_from, w_to, started):
@@ -1477,87 +1477,95 @@ def _seed_run(db_path, source, status, w_from, w_to, started):
              status, 0, started, started))
 
 
-def test_window_follows_the_source_that_saw_less(tmp_path, monkeypatch):
-    """arXiv 는 다 봤고 S2 는 못 봤으면, 창은 **S2 쪽**을 따라가야 한다 —
-    안 그러면 S2 가 못 본 구간이 영영 안 조회된다."""
-    from datetime import datetime, timedelta, timezone
-    db_path = tmp_path / "t.db"
-    _setup_profile(db_path)
-    now = datetime.now(timezone.utc)
-    sig = rp.topic_signature(rp.get_profile(db_path, "team_ai")["core_topics"])
-
-    # arXiv 는 어제까지 다 봤다(done → 커서가 window_to)
-    _seed_run(db_path, "arxiv", "done", now - timedelta(days=20), now - timedelta(days=1),
-              (now - timedelta(days=1)).isoformat())
-    # S2 는 20일 전 구간에서 멈췄다(partial → 커서가 window_from)
-    _seed_run(db_path, "s2", "partial", now - timedelta(days=20), now - timedelta(days=1),
-              (now - timedelta(days=1)).isoformat())
-
-    arxiv_only = rp.next_since(db_path, "team_ai", "arxiv", signature=sig)
-    s2_only = rp.next_since(db_path, "team_ai", "s2", signature=sig)
-    assert s2_only < arxiv_only, "픽스처 전제: s2 가 더 뒤처져 있다"
-
-    # **스캔이 실제로 검색에 넘긴 since 를 잡는다.** 2026-09-08 외부 검토가
-    # 지적했다 — 처음 이 테스트는 테스트 안에서 min 을 다시 계산해 비교했다.
-    # 그러면 운영 코드의 min 을 max 로 바꿔도 통과한다(돌연변이로 확인: 67개
-    # 전부 통과했다). 통과하지만 아무것도 안 지키는 테스트였다.
-    _seed_summary(monkeypatch, tmp_path, [])
+def _spy_searches(monkeypatch, seeds=("defect detection",)):
+    """두 소스가 실제로 받은 since 를 잡는다 — 테스트가 창을 다시 계산해 비교하면 운영 코드가 달라져도 통과한다(2026-09-08 외부 검토)."""
+    from datetime import datetime, timezone
     seen = {}
 
-    async def spy_arxiv(client, query, since, **kw):
-        seen["since"] = since
-        from datetime import datetime as _dt, timezone as _tz
-        return {"status": "done", "papers": [], "pages_used": 1, "query": query,
-                "until": _dt.now(_tz.utc).isoformat()}
+    async def arxiv(client, query, since, **kw):
+        seen["arxiv"] = since
+        return {"status": "done", "papers": [], "pages_used": 1, "query": query, "until": datetime.now(timezone.utc).isoformat()}
 
-    async def no_s2(client, keywords, since, until, **kw):
-        return {"papers": [], "status": "done", "query": "q",
-                "keywords_failed": 0, "keywords_searched": 0, "keywords_truncated": 0}
+    async def s2(client, keywords, since, until, **kw):
+        seen["s2"], seen["s2_order"] = since, keywords
+        return {"papers": [], "status": "partial", "query": "q", "keywords_failed": 0, "keywords_searched": 1, "keywords_truncated": 0}
 
-    monkeypatch.setattr(scan_search.find_new_papers, "find_new_papers_since", spy_arxiv)
-    monkeypatch.setattr(scan_search.s2_delta, "find_new_papers_since", no_s2)
-    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
-
-    assert seen["since"] == s2_only, (
-        f"검색에 넘긴 since 가 뒤처진 쪽(s2)이 아니다: {seen['since']} != {s2_only}")
-    assert seen["since"] != arxiv_only
+    monkeypatch.setattr(scan_search.find_new_papers, "find_new_papers_since", arxiv)
+    monkeypatch.setattr(scan_search.s2_delta, "find_new_papers_since", s2)
+    monkeypatch.setattr(scan_search.s2_delta, "keywords_for_s2", lambda profile, **kw: list(seeds))
+    return seen
 
 
-def test_both_done_keeps_the_window_unchanged(tmp_path):
-    """둘 다 다 봤으면 창이 길어질 이유가 없다 — 공짜로 검색량을 늘리지 않는다."""
+def _days_ago(when) -> float:
+    from datetime import datetime, timezone
+    return (datetime.now(timezone.utc) - when).total_seconds() / 86400
+
+
+def test_a_stuck_s2_does_not_drag_the_arxiv_window(tmp_path, monkeypatch):
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: S2 가 몇 주째 partial 이라는 이유로 arXiv 까지 옛 날짜부터 다시 받거나(에이전트 69일치 1만 편),
+    S2 창을 지난 실행에 묶어 21일보다 짧거나 길게 잡거나, 실행 기록에 실제로 쓴 창이 아닌 값을 남기면 실패한다."""
     from datetime import datetime, timedelta, timezone
     db_path = tmp_path / "t.db"
     _setup_profile(db_path)
+    _seed_summary(monkeypatch, tmp_path, [])
     now = datetime.now(timezone.utc)
-    sig = rp.topic_signature(rp.get_profile(db_path, "team_ai")["core_topics"])
-    for src in ("arxiv", "s2"):
-        _seed_run(db_path, src, "done", now - timedelta(days=20), now - timedelta(days=1),
-                  (now - timedelta(days=1)).isoformat())
-    a = rp.next_since(db_path, "team_ai", "arxiv", signature=sig)
-    s = rp.next_since(db_path, "team_ai", "s2", signature=sig)
-    # 둘 다 5일 안전 창(now - REINDEX_SAFETY_DAYS)에 걸리므로 호출 시각 차이만큼
-    # 마이크로초가 다르다. 창이 "길어지지 않는다"가 지키려는 것이므로 초 단위로 본다.
-    assert abs((a - s).total_seconds()) < 1
-    assert abs((min(a, s) - a).total_seconds()) < 1
+    _seed_run(db_path, "arxiv", "done", now - timedelta(days=20), now - timedelta(days=1), (now - timedelta(days=1)).isoformat())
+    _seed_run(db_path, "s2", "partial", now - timedelta(days=60), now - timedelta(days=1), (now - timedelta(days=1)).isoformat())
+    seen = _spy_searches(monkeypatch)
+    result = asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert round(_days_ago(seen["arxiv"])) == rp.REINDEX_SAFETY_DAYS == 5          # 어제까지 봤다 → 색인 지연 여유만 다시 본다
+    assert round(_days_ago(seen["s2"])) == rp.S2_WINDOW_DAYS == 21
+    assert result["since"] == seen["s2"].isoformat()                                 # 결과의 창은 이 스캔이 본 전체
+    with sqlite3.connect(db_path) as con:
+        rows = dict(con.execute("SELECT source, window_from FROM search_runs ORDER BY rowid DESC LIMIT 2"))
+    assert rows == {"arxiv": seen["arxiv"].isoformat(), "s2": seen["s2"].isoformat()}
 
 
-def test_scan_uses_the_combined_window(tmp_path, monkeypatch):
-    """스캔 경로가 실제로 두 소스를 다 보는지 — 호출을 세서 확인한다."""
+def test_every_s2_seed_gets_its_turn(tmp_path, monkeypatch):
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: S2 시드를 늘 같은 순서로 불러 예산이 끝나면 뒤쪽 시드가 계속 빠지거나(2026-12-23 실측 —
+    vision-language-action 이 22회 중 11회), 날짜로 돌려 시드 7개일 때 주말 차례의 시드가 영영 빠지거나(Codex 검토), 못 부른 시드를 부른 것으로
+    세거나, 실패한 시드를 안 부른 것으로 세어 맨 앞에 붙박아 두면 실패한다."""
+    seeds = ["a", "b", "c", "d", "e", "f", "g"]
     db_path = tmp_path / "t.db"
     _setup_profile(db_path)
     _seed_summary(monkeypatch, tmp_path, [])
-    _mock_arxiv_pages(monkeypatch, [_agent_paper("p1", 1)])
+    seen = _spy_searches(monkeypatch, seeds)
+    asked = []
+    for day in range(4):
+        asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+        order = seen["s2_order"]
+        assert sorted(order) == seeds
+        asked += order[:2]
+        tried = [{"keyword": k, "status": "failed" if k == "a" else "partial"} for k in order[:2]] + [{"keyword": k, "status": "not_attempted"} for k in order[2:]]
+        with sqlite3.connect(db_path) as con:
+            con.execute("UPDATE scan_runs SET started_at=?, seed_attempts=? WHERE rowid=(SELECT max(rowid) FROM scan_runs)", (f"2026-12-2{day}T00:00:00+00:00", json.dumps(tried)))
+    assert asked[:7] == seeds and asked[7] == "a"                                   # 하루 둘씩이면 나흘 안에 모두 부르고 처음으로 돌아온다
 
-    seen = []
-    real = rp.next_since
 
-    def spy(db, pid, source="arxiv", **kw):
-        seen.append(source)
-        return real(db, pid, source, **kw)
-
-    monkeypatch.setattr(rps.research_profile, "next_since", spy)
-    asyncio.run(rps.scan_and_digest(db_path, "team_ai", None, max_pages=2))
-    assert "arxiv" in seen and "s2" in seen, f"본 소스: {seen}"
+def test_arxiv_window_stops_at_the_cap_and_the_run_says_so(tmp_path, monkeypatch):
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 며칠 연속 partial 인 arXiv 창이 상한 없이 길어지거나, 상한 때문에 포기한 구간을 기록에 안 남기거나,
+    상한 안쪽의 못 본 구간까지 포기하면 실패한다."""
+    from datetime import datetime, timedelta, timezone
+    db_path = tmp_path / "t.db"
+    _setup_profile(db_path)
+    _seed_summary(monkeypatch, tmp_path, [])
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=69)
+    _seed_run(db_path, "arxiv", "partial", old, now - timedelta(days=1), (now - timedelta(days=1)).isoformat())
+    seen = _spy_searches(monkeypatch)
+    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert round(_days_ago(seen["arxiv"])) == rp.ARXIV_MAX_LOOKBACK_DAYS == 14
+    with sqlite3.connect(db_path) as con:
+        status, detail = con.execute("SELECT status, error_detail FROM search_runs WHERE source='arxiv' ORDER BY rowid DESC LIMIT 1").fetchone()
+    assert status == "done" and str(old.date()) in detail and "더 쫓지 않음" in detail
+    # 다음 날은 다 봤으므로 5일 창으로 돌아온다.
+    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert round(_days_ago(seen["arxiv"])) == 5
+    # 상한 안쪽의 못 본 구간은 그대로 다시 본다.
+    start = now - timedelta(days=9)
+    _seed_run(db_path, "arxiv", "partial", start, now, "9999-01-01")
+    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert seen["arxiv"] == start
 
 
 # ------------------------------------------- §8-77 발송 실패 시 소비 (2026-09-08)
@@ -1674,69 +1682,17 @@ def test_backfill_marks_old_summaries_as_delivered(tmp_path, monkeypatch):
     assert rp.backfill_shown_from_summaries(db_path, "team_ai") == 0   # 두 번 불러도 안전
 
 
-def test_skipped_s2_does_not_hold_the_window(tmp_path, monkeypatch):
-    """**§8-78 ①.** S2 커서를 무조건 합치면, 가중치를 낮춰 S2 를 끈 프로필에서
-    **옛 커서가 영원히 남아 arXiv 창을 끈다** — 그 소스는 앞으로 갱신되지
-    않으므로 커서가 늙기만 한다. 이번 실행에서 실제로 질의할 소스만 센다."""
+def test_profile_without_s2_reports_only_the_arxiv_window(tmp_path, monkeypatch):
+    """S2 를 질의하지 않는 프로필의 결과 창에 S2 의 21일이 섞이면 실패한다(§8-78 ① — 안 도는 소스가 창을 끌지 않는다)."""
     from datetime import datetime, timedelta, timezone
     db_path = tmp_path / "t.db"
     _setup_profile(db_path)
     _seed_summary(monkeypatch, tmp_path, [])
     now = datetime.now(timezone.utc)
-
-    # arXiv 는 어제까지 다 봤고, S2 는 30일 전에서 멈춘 뒤 다시 안 돌았다.
-    _seed_run(db_path, "arxiv", "done", now - timedelta(days=40), now - timedelta(days=1),
-              (now - timedelta(days=1)).isoformat())
-    _seed_run(db_path, "s2", "partial", now - timedelta(days=40), now - timedelta(days=30),
-              (now - timedelta(days=30)).isoformat())
-
-    seen = {}
-
-    async def spy_arxiv(client, query, since, **kw):
-        seen["since"] = since
-        return {"status": "done", "papers": [], "pages_used": 1, "query": query,
-                "until": datetime.now(timezone.utc).isoformat()}
-
-    monkeypatch.setattr(scan_search.find_new_papers, "find_new_papers_since", spy_arxiv)
-    # **S2 를 끈다** — 이 프로필은 이번 실행에서 S2 를 질의하지 않는다.
-    monkeypatch.setattr(scan_search.s2_delta, "keywords_for_s2", lambda profile, **kw: [])
-
-    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
-
-    age = (datetime.now(timezone.utc) - seen["since"]).days
-    assert age <= 7, f"질의도 안 하는 S2 커서가 창을 {age}일로 끌었다"
-
-
-def test_active_s2_still_holds_the_window(tmp_path, monkeypatch):
-    """반대로 S2 를 실제로 질의하는 날은 그 커서를 따라가야 한다 — §8-76 의 요지."""
-    from datetime import datetime, timedelta, timezone
-    db_path = tmp_path / "t.db"
-    _setup_profile(db_path)
-    _seed_summary(monkeypatch, tmp_path, [])
-    now = datetime.now(timezone.utc)
-    _seed_run(db_path, "arxiv", "done", now - timedelta(days=40), now - timedelta(days=1),
-              (now - timedelta(days=1)).isoformat())
-    _seed_run(db_path, "s2", "partial", now - timedelta(days=40), now - timedelta(days=30),
-              (now - timedelta(days=30)).isoformat())
-
-    seen = {}
-
-    async def spy_arxiv(client, query, since, **kw):
-        seen["since"] = since
-        return {"status": "done", "papers": [], "pages_used": 1, "query": query,
-                "until": datetime.now(timezone.utc).isoformat()}
-
-    async def no_s2(client, keywords, since, until, **kw):
-        return {"papers": [], "status": "done", "query": "q",
-                "keywords_failed": 0, "keywords_searched": 1, "keywords_truncated": 0}
-
-    monkeypatch.setattr(scan_search.find_new_papers, "find_new_papers_since", spy_arxiv)
-    monkeypatch.setattr(scan_search.s2_delta, "keywords_for_s2", lambda profile, **kw: ["defect detection"])
-    monkeypatch.setattr(scan_search.s2_delta, "find_new_papers_since", no_s2)
-
-    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
-    age = (datetime.now(timezone.utc) - seen["since"]).days
-    assert age >= 29, f"질의하는 S2 가 뒤처졌는데 창이 안 따라갔다({age}일)"
+    _seed_run(db_path, "arxiv", "done", now - timedelta(days=40), now - timedelta(days=1), (now - timedelta(days=1)).isoformat())
+    seen = _spy_searches(monkeypatch, seeds=())
+    result = asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert "s2" not in seen and result["since"] == seen["arxiv"].isoformat() and round(_days_ago(seen["arxiv"])) == 5
 
 
 def test_backfill_also_records_the_arrival_identity_of_synthetic_ids(tmp_path):
@@ -1826,54 +1782,17 @@ def test_s2_실행기록이_시드_지문을_남긴다(tmp_path, monkeypatch):
     assert sigs["s2"] != sigs["arxiv"], "두 소스가 같은 지문을 쓰면 분리가 무의미하다"
 
 
-def test_시드를_바꾸면_S2_창이_과거로_돌아간다(tmp_path, monkeypatch):
-    """이 테스트가 잡는 것: next_since 에 소스별 지문 대신 core 지문을 넘기는 것.
-
-    앞 테스트는 **기록된** 지문만 본다. 지문은 두 곳에 쓰인다 — 기록과
-    `next_since` 판정이고, 실제로 창을 움직이는 것은 후자다. 그래서 창이
-    어디서 시작했는지를 본다.
-
-    두 소스 모두 최근 커서를 갖고 있는데 **S2 시드만 바뀐** 상황을 만든다.
-    지문이 소스별이면 S2 는 불일치로 과거 7일까지 돌아가고, 창은 둘 중 더
-    뒤처진 쪽을 따라가므로(§8-76) `since` 가 7일 전이 된다. core 지문을
-    S2 에도 쓰면 일치로 판정해 최근 커서를 이어받는다.
-    """
+def test_시드를_바꿔도_S2_는_최근_21일을_다시_본다(tmp_path, monkeypatch):
+    """이 테스트가 잡는 것: S2 창이 지난 실행의 커서를 이어받는 것. 시드를 막 바꾼 날 "한 시간 전까지 봤다"는 옛 시드의 이력을 이어받으면
+    새 시드가 과거를 영영 못 본다(§8-21 이 core 에서 막은 사고). 지금은 지문과 무관하게 늘 21일을 본다(§298)."""
     db_path = tmp_path / "t.db"
-    rp.create_profile(db_path, "team_ai", "우리팀",
-                      core_topics=["agent", "digital twin"],
-                      core_weights={"agent": 0.6, "digital twin": 0.6},
-                      s2_seeds=["world model"], max_items=5)
-
+    _setup_profile(db_path)
     now = datetime.now(timezone.utc)
-    core_sig = rp.topic_signature(["agent", "digital twin"])
-    # 두 소스 다 "한 시간 전까지 봤다"는 이력을 남긴다. S2 이력의 지문은
-    # **옛 시드**(=core 지문)이다 — 시드를 막 바꾼 직후의 모습이다.
-    for src in ("arxiv", "s2"):
-        rp.record_run(db_path, "team_ai", src, "q", now - timedelta(hours=3),
-                      now - timedelta(hours=1), "done", 5, signature=core_sig)
-
-    async def _s2(client, keywords, since, until, limit=100):
-        return {"papers": [], "status": "done", "query": "S2", "keywords_failed": 0}
-
-    monkeypatch.setattr(scan_search.s2_delta, "find_new_papers_since", _s2)
-
-    async def fake_throttled(client, params, **kw):
-        class FakeResp:
-            text = "<fake/>"
-        return FakeResp()
-
-    monkeypatch.setattr(http_client, "throttled_arxiv_get", fake_throttled)
-    monkeypatch.setattr(http_client, "parse_arxiv_feed", lambda _x: [])
-
-    asyncio.run(rps.scan_profile(db_path, "team_ai", client=None))
-
-    with sqlite3.connect(db_path) as con:
-        rows = con.execute(
-            "SELECT window_from FROM search_runs WHERE profile_id='team_ai' "
-            "ORDER BY rowid DESC LIMIT 2").fetchall()
-    starts = [datetime.fromisoformat(r[0]) for r in rows]
-    assert all(s < now - timedelta(days=6) for s in starts), (
-        f"시드가 바뀌었는데 창이 최근 커서를 이어받았다: {starts}")
+    rp.record_run(db_path, "team_ai", "s2", "q", now - timedelta(hours=3), now - timedelta(hours=1), "done", 5,
+                  signature=rp.topic_signature(["옛 시드"]))
+    seen = _spy_searches(monkeypatch, seeds=("world model",))
+    asyncio.run(rps.scan_profile(db_path, "team_ai", None, max_pages=2))
+    assert round(_days_ago(seen["s2"])) == 21
 
 
 def test_pending_reproduction_sends_reason_in_same_email(tmp_path, monkeypatch):

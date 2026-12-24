@@ -15,6 +15,8 @@ deep learning·detection 같은 방법·일반 용어는 관련 논문도 막으
 이 안전 조건은 위의 모델 판단에 새 수치 문턱을 두지 않는 원칙과 별개다. 기존 관심 밖 반응 2편 경로도 유지된다.
 
 근거: R=반응 논문, X=탈락 논문 보조 자료, K=기존 키워드 관측, T=trend.records, E=external.items(외부 정찰이 찾고 검증된 외부 연구), A=external.axis_reactions(메일 연구축 버튼 반응).
+K의 용어가 `A + B` 꼴이면 두 말이 함께 나온 논문만 잡는 묶음이다(검색에는 안 쓰고 순위에만 쓴다). 사용자가 정한다 — 가중치만 조정하고 새로 만들지 않는다.
+K에 counted_from이 있으면 그날 더한 키워드이고 hits_28d는 그날 뒤 스캔만 센 값이다. 적중이 적다는 이유로 내리거나 지우지 않는다.
 E의 title·abstract는 Semantic Scholar 공식 자료다. gap_stage는 Python이 발견 직전 스캔 기준으로 판정한 우리 검색의 놓침 단계다:
 not_retrieved(검색 소스가 못 가져옴), no_core_hit(가져왔으나 핵심어 미적중), ranked_out(자리에서 밀림), excluded(제외어), already_captured(이미 메일로 감).
 E에는 정찰 모델의 평가·순위가 없다. 외부 발견은 사용자 취향이 아니다 — 반응(R)과 충돌하면 반응을 따른다.

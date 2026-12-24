@@ -23,6 +23,11 @@ _MISSING = frozenset({'n/a', 'na', '-', '–', '—', '−'})
 _NUMBER = re.compile(r'(?<![\w.])[+\-−]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+\-]?[0-9]+)?(?![\w.])')
 
 
+# 천 단위 쉼표("1,000")와 그 LaTeX 꼴("1{,}000"·"1\\,000"). 이것을 안 걷어 1,000 을 1.0 으로 읽은 칸이 관측 DB 에 29건 있었다(2026-12-23 실측).
+# 앞이 한~세 자리이고 뒤가 세 자리 묶음일 때만 한 수다 — "0.123,456"·"12,5" 는 나열이다.
+_GROUPED = re.compile(r'(?<![\w.])[0-9]{1,3}(?:(?:,|\{,\}|\\[,;])[0-9]{3})+(?![0-9])')
+
+
 class _Limit(ValueError):
     """상한을 넘긴 일부 표를 정상 결과로 오인하지 않게 전체 처리를 중단한다."""
 
@@ -112,6 +117,7 @@ def math_number_text(text: str) -> str | None:
     굵게·밑줄·글자 크기·좁은 띄어쓰기·묶음 괄호만 걷어 **수치(± 오차) 하나로 끝나는 경우에만** 바꾼다 — 그 밖의 수식은 None(원문 유지)."""
     styled = bool(_MATH_STYLE.search(text) or _MATH_COLOR.search(text) or '\\textcolor' in text)
     out = _MATH_STYLE.sub(' ', text)
+    out = re.sub(r'(?<![A-Za-z])\{\s*\\(pm|mp)\s*\}', r'\\\1 ', out)   # "\mathbf{95{\pm}7}"(2026-12-23, 2612.34118 표 1) — 안쪽 묶음이 남으면 굵게를 못 걷어 이 논문 행만 글자가 됐다
     out = re.sub(r'\\[,;:! ]|~', ' ', out)
     # 글자색 — "43.17_{{\color[rgb]{0.45,0.45,0.45}\scriptscriptstyle 2.18}}"(2026-11-03, 2610.41378 표 1). 걷지 않으면 칸이 수치로 안 읽혀
     # 행 이름이 값 칸을 삼켰고, 값 추출이 색 성분 0.45 를 성능값으로 저장했다.
@@ -157,6 +163,17 @@ def _text(node: _Node, numbers: bool = True) -> str:
     return ' '.join(_plain(node, numbers).split())
 
 
+def plain_text(html: str) -> str:
+    """HTML 조각의 글 — 수식은 alttext 한 번만(칸 읽기와 같은 규칙). 상한을 넘으면 빈 글."""
+    parser = _Parser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except _Limit:
+        return ''
+    return _text(parser.root)
+
+
 def cell_number(text: str) -> float | None:
     """오차·개선량보다 먼저 쓰인 유한 수치를 택하며 방법명 속 숫자는 수치로 보지 않는다."""
     text = text.strip()
@@ -165,7 +182,7 @@ def cell_number(text: str) -> float | None:
         return None
     if text.lower() in _MISSING:
         return None
-    match = _NUMBER.search(text)
+    match = _NUMBER.search(_GROUPED.sub(lambda m: re.sub(r'[^0-9]', '', m[0]), text))
     if match is None:
         return None
     value = float(match.group().replace('−', '-'))
@@ -266,6 +283,84 @@ def _group_rows(grid: list[list[str]], originals: list[list[_Node]]) -> list[int
             and _text(originals[r][1], numbers=False)]          # 빈 병합 칸(결과 없는 행)은 구획 이름이 아니다
 
 
+def _full_width(cells: list[_Node], width: int) -> bool:
+    return len(cells) == 1 and width > 1 and _span(cells[0], 'colspan', MAX_COLUMNS) == width
+
+
+def _ruled(cells: list[_Node]) -> bool:
+    """행의 모든 칸 위에 줄이 있는가 — LaTeXML 은 \\hline·\\midrule 을 칸 클래스로 남긴다."""
+    return bool(cells) and all(c.classes & {'ltx_border_t', 'ltx_border_tt'} for c in cells)
+
+
+def _value_like(text: str) -> bool:
+    """값으로 시작하는 칸 — "0.2s"·"49.98/50.00"·"~3" 도 값이다. 열 이름은 글자로 시작한다."""
+    return bool(re.match(r'[~≈<>≤≥+\-−(]*\s*\.?\d', text.strip())) or text.strip().lower() in _MISSING
+
+
+# 값 자리에 온 실행 상태 — 열 이름이 아니다. "Failed | OOM | Timeout" 행을 머리로 보면 아래 방법의 값이 OOM 열에 붙는다(2026-12-23 Codex 검토).
+_STATUS_RE = re.compile(r"(?i)(?:oom|out of memory|time-?\s?outs?|timed out|fail(?:ed|s|ure)?|diverged?|crash(?:ed)?|error|nan|n/?a|not (?:reported|available|applicable)|unsupported|not supported|tbd|yes|no)\.?")
+
+
+def _repeated_headers(grid: list[list[str]], originals: list[list[_Node]], start: int) -> list[int]:
+    """본문 중간에 다시 나온 머리 행 번호. 긴 표를 접어 뒤쪽 열을 아래에 이어 붙이거나("Method | headset1 | …", 2612.34086 표 2),
+    구획마다 다른 열을 쓰는 표("GR1-HVP | Rearrangement | …", 2612.34207 표 2)에서 뒤 행의 값에 **맨 위 머리의 열 이름**이 붙었다(2026-12-23 실측 —
+    그날 새 본문 추출이 "Spatial: 39.51" 이라고 적었는데 그 칸은 Rearrangement 였다).
+
+    글자 행을 머리로 잘못 보면 뒤 행 전부의 열 이름이 틀어지므로 아래를 모두 만족할 때만 머리로 본다.
+    - 첫 칸 밖에 값이 하나도 없고 서로 다른 글이 둘 이상이다. 그 글이 놓인 열의 절반 이상은 다른 행에서 값이 차지한다(설명 글 열이 섞인 설정 표 제외).
+    - 모든 칸 위에 줄이 있다("Action-expert tuning | Full | LoRA" 같은 설정 행은 줄이 없다, 2612.30045 표 10).
+    - 아래(구획 이름 행은 건너뛴다)가 값 행이고 첫 칸이 그 행과 다르다(세로로 합친 묶음 이름 "Encoder" 의 첫 행 제외, 2612.30095 표 2).
+    - 앞선 머리와 같은 글자를 나눠 갖거나, 본문이 행마다 줄로 나뉜 표가 아니다."""
+    width = len(grid[0]) if grid else 0
+    value_rows = [r for r in range(start, len(grid)) if any(_value_like(t) for t in grid[r][1:] if t)]
+    if width < 2 or len(value_rows) < 2:
+        return []
+    corner = {row[0] for row in grid[:start] if row[0]}
+    crowded = sum(_ruled(originals[r]) for r in value_rows) > len(value_rows) / 2
+    named = {t for row in grid[:start] for t in row if t}
+    numeric = {c for c in range(1, width) if sum(_value_like(grid[r][c]) for r in value_rows) >= 0.6 * len(value_rows)}
+    found: list[int] = []
+    for r in range(start + 1, len(grid) - 1):
+        rest = [t for t in grid[r][1:] if t]
+        if any(_value_like(t) or _STATUS_RE.fullmatch(t) for t in rest) or not _ruled(originals[r]):
+            continue
+        # 열이 둘뿐이면 "서로 다른 글 둘"을 볼 수 없다 — 첫 칸이 맨 위 머리와 똑같을 때만("Method | Accuracy" … "Method | RMSE") 머리로 본다
+        if len(set(rest)) < 2 and not (width == 2 and rest and grid[r][0] in corner):
+            continue
+        filled = [c for c in range(1, width) if grid[r][c]]
+        if sum(c in numeric for c in filled) * 2 < len(filled):
+            continue
+        below = next((k for k in range(r + 1, len(grid)) if not _full_width(originals[k], width)), None)
+        if below not in value_rows or (grid[r][0] and grid[below][0] == grid[r][0]):
+            continue
+        if named & set(grid[r]) or not crowded:
+            found.append(r)
+            named |= {t for t in grid[r] if t}
+    return found
+
+
+def counted_name(text: str) -> bool:
+    """숫자 뒤에 낱말이 붙은 이름("1-shot"·"95% CI"·"12 held-out tasks"). "2.5e-4"·"30/11" 은 아니다."""
+    return bool(re.match(r'[^A-Za-z]*\d[\d.,]*\s*[%.\-‐-―]?\s*[A-Za-z]{2,}', text.strip()))
+
+
+def _counted_names(grid: list[list[str]], originals: list[list[_Node]], r: int) -> bool:
+    """"1-shot"·"95% CI"·"2. Temporal"·"12 held-out tasks" 처럼 숫자로 시작하는 열 이름만 있는 머리 행인가. 이걸 수치로 보면 머리가 0행이 되어
+    표 전체가 열 이름을 잃는다(2026-12-23 실측: 280개 표 중 10개, 비전 메일의 few-shot 주 결과표가 여기 있다).
+
+    값 행("Latency | 30 ms | 40 ms")과 가르려고 세 가지를 함께 본다: 세 칸 이상이고 숫자로 시작하는 칸마다 낱말이 붙는다 · 아래 행과 줄로 갈리거나
+    첫 칸이 비고 아래가 글자뿐인 머리 행이다 · 첫 행이거나, 첫 칸이 비었거나 위 머리와 합쳐져 있다(값 행의 첫 칸에는 방법 이름이 있다)."""
+    texts = [_text(c, numbers=False) for c in originals[r]]
+    if len(grid[r]) < 3 or r + 1 >= len(grid) or any(t.lower() in _MISSING for t in texts):
+        return False
+    if r and grid[r][0] not in ('', grid[r - 1][0]):
+        return False
+    ruled = _ruled(originals[r + 1]) or all(c.classes & {'ltx_border_b', 'ltx_border_bb'} for c in originals[r])
+    if not ruled and (grid[r][0] or any(_numeric_cell(_text(c, numbers=False)) for c in originals[r + 1])):
+        return False
+    return all(counted_name(t) for t in texts if _numeric_cell(t))
+
+
 def _header_rows(grid: list[list[str]], rows: list[tuple[_Node, str, int]],
                  originals: list[list[_Node]]) -> int:
     """thead와 열 th를 우선하고, 나머지는 첫 수치·결측 본문 전까지 머리로 본다.
@@ -275,7 +370,7 @@ def _header_rows(grid: list[list[str]], rows: list[tuple[_Node, str, int]],
     보존된다. ltx_border_t/b가 있는 전폭 단일 셀은 머리 이후의 본문 그룹명으로
     본다(구분선이 없어도 전폭 그룹명은 동일). border만으로는 본문에도 붙어 오판한다.
     구조 없는 숫자 머리, 결측 표식 없는 전부 문자 본문, 머리 중 전폭 부제,
-    잘못 지정된 thead는 오판할 수 있다. 본문 중 반복 머리는 재분류하지 않는다.
+    잘못 지정된 thead는 오판할 수 있다. 본문 중간에 다시 나온 머리는 `_repeated_headers` 가 따로 찾는다.
     """
     count = 0
     for r, (_, section, _) in enumerate(rows):
@@ -300,7 +395,7 @@ def _header_rows(grid: list[list[str]], rows: list[tuple[_Node, str, int]],
                 and any(_numeric_cell(_text(c)) for c in originals[r + 1])
                 and grid[r + 1][0].strip() in ('', grid[r][0].strip())):
             break
-        if any(_numeric_cell(t) or t.lower() in _MISSING for t in texts):
+        if any(_numeric_cell(t) or t.lower() in _MISSING for t in texts) and not (count == r and _counted_names(grid, originals, r)):
             break
         count += 1
     return count
@@ -336,10 +431,12 @@ def _safe_header_tables(table: _Node) -> bool:
                 for index, line in enumerate(inner_grid):
                     # 본문 첫 칸의 문자 방법명은 여러 줄이어도 라벨이다. 숫자로 시작하면 결과 표일 수 있다.
                     if label_cell:
-                        if not re.match(r"[A-Za-z]", line[0]):
+                        # 둘째 줄이 "(VA)" 처럼 괄호로 시작하는 이름도 라벨이다(2026-12-22, 2612.28978 표 3 이 이것으로 통째로 빠졌다).
+                        if not re.match(r"\(?[A-Za-z]", line[0]):
                             return False
                         continue
-                    if _NUMBER.search(line[0]) is None:
+                    # 글자가 든 괄호 속 수는 조건 이름이다("(CF=22, Pick-only)", 2026-12-22 2612.30380 표 10·11·14). 괄호 밖에 수가 남으면 여전히 거부한다.
+                    if _NUMBER.search(re.sub(r"\([^()]*[A-Za-z][^()]*\)", "", line[0])) is None:
                         continue
                     if not (index == len(inner_grid) - 1 and index > 0
                             and re.fullmatch(r"\([1-9][0-9]*\)", line[0])
@@ -387,23 +484,43 @@ def parse_tables(html: str) -> list[dict]:
                 total += len(grid) * len(grid[0])
                 if total > MAX_TOTAL_CELLS:
                     raise _Limit
+                start, width = _header_rows(grid, rows, originals), len(grid[0])
                 result.append({'id': figure.attrs.get('id') or f'T{len(result) + 1}',
-                               'caption': caption, 'grid': grid,
-                               'header_rows': _header_rows(grid, rows, originals),
-                               'group_rows': _group_rows(grid, originals)})
+                               'caption': caption, 'grid': grid, 'header_rows': start,
+                               'group_rows': _group_rows(grid, originals),
+                               'reheads': _repeated_headers(grid, originals, start),
+                               # 맨 위 전폭 제목이 본문의 전폭 구획 행과 짝이면 열 이름이 아니라 첫 구획 이름이다("Fixed View (Stay)" … "Execute after
+                               # View Search", 2612.34207 표 2) — 머리로 두면 뒤 구획의 값에도 앞 구획 이름이 붙는다.
+                               'lead_block': start > 1 and _full_width(originals[0], width)
+                                             and any(_full_width(originals[r], width) for r in range(start, len(grid)))})
         return result
     except _Limit:
         return []
 
 
-def column_path(table: dict, col: int) -> list[str]:
-    """병합 머리의 반복은 줄이되 서로 떨어진 같은 이름은 보존한다."""
+def head_rows(table: dict, row: int | None = None) -> list[int]:
+    """그 본문 행에 걸리는 머리 행 번호들. `row` 가 없으면 맨 위 머리. 본문 중간에 머리가 다시 나왔으면(`reheads`) 가장 가까운 앞의 것이 이긴다."""
+    rows = list(range(1 if table.get('lead_block') else 0, table['header_rows']))
+    again = {r for r in table.get('reheads') or () if row is not None and r < row}
+    if not again:
+        return rows
+    last = first = max(again)
+    while first - 1 in again:
+        first -= 1
+    group = list(range(first, last + 1))
+    # 다시 나온 머리보다 위 단은, 값 열 전체에 걸친 한 이름("Metrics")일 때만 이어받는다 — 열 묶음 이름("LIBERO | GR1")은 새 열과 짝이 맞는지 모른다.
+    upper = [r for r in rows[:max(0, len(rows) - len(group))] if len({t for t in table['grid'][r][1:] if t}) == 1]
+    return upper + group
+
+
+def column_path(table: dict, col: int, row: int | None = None) -> list[str]:
+    """병합 머리의 반복은 줄이되 서로 떨어진 같은 이름은 보존한다. `row` 를 주면 그 행에 걸리는 머리로(`head_rows`)."""
     grid = table['grid']
     if not grid or not 0 <= col < len(grid[0]):
         return []
     path = []
-    for row in grid[:table['header_rows']]:
-        text = row[col]
+    for index in head_rows(table, row):
+        text = grid[index][col]
         if text and (not path or path[-1] != text):
             path.append(text)
     return path
@@ -456,20 +573,33 @@ def _label_parts(table: dict, row: int) -> tuple[str, str]:
     return ' '.join(labels), ' '.join(t for t in labels if t not in _MARKS)
 
 
+# 글자나 이름에 쓰는 TeX 기호(\\pi)로 시작하는 칸. 서식 명령(\\mathbf)으로 시작하는 칸은 값일 수 있다.
+_NAME_START = re.compile(r'(?!\\(?:math|text|bm|boldsymbol|underline|color|bf))\\?[^\W\d_]')
+
+
 def find_cells(table: dict, row_pred: Callable[[str], bool],
                col_pred: Callable[[list[str]], bool]) -> list[dict]:
     """행·열 조건을 동시에 만족한 본문 교차 셀만 반환해 인접 수치 혼동을 막는다."""
     grid = table['grid']
     if not grid:
         return []
-    columns = [(c, column_path(table, c)) for c in range(len(grid[0]))]
-    columns = [(c, path) for c, path in columns if col_pred(path)]
-    found = []
+    again, columns, found = set(table.get('reheads') or ()), None, []
     for r in range(table['header_rows'], len(grid)):
+        if r in again:
+            columns = None                       # 여기서부터 열 이름이 바뀐다
+            continue
+        if columns is None:
+            columns = [(c, column_path(table, c, r)) for c in range(len(grid[0]))]
+            columns = [(c, path) for c, path in columns if col_pred(path)]
         label = row_label(table, r)
         if row_pred(label):
+            # 행 이름을 이루는 칸은 값이 아니다 — 이름 속 숫자("\\pi_{0.5} + UGVS"·"DINOv2-G 1.1B")를 성적으로 읽으면 "성공률 0.5" 가 카드에 나간다
+            # (2026-12-23, 첫 칸 머리가 벤치마크 이름인 2612.34207 표 2).
+            values = next((c for c, text in enumerate(grid[r]) if _numeric_cell(text) or text.lower() in _MISSING), len(grid[r]))
             for c, path in columns:
                 text = grid[r][c]
+                if c < values and _NAME_START.match(text):
+                    continue
                 value = cell_number(text)
                 if value is not None:
                     found.append({'row': r, 'col': c, 'row_label': label,

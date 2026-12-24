@@ -104,6 +104,11 @@ def test_brief_carries_reactions_hits_and_missed_terms(world):
     prof = b.data["profile"]
     assert prof["core"] == [{"id": "K1", "term": "robot manipulation", "weight": 1.0, "origin": "user", "hits_28d": 3}]
     assert prof["seeds"] == [{"term": "robot manipulation", "origin": "user"}]
+    # 방금 더한 키워드는 저장된 적중이 없다 — 0 을 "안 쓰이는 키워드"로 읽지 않게 센 날을 붙인다(2026-12-23)
+    cur = rp.get_profile(world, "p")
+    rp.create_profile(world, "p", cur["name"], [*cur["core_topics"], "tactile sensing"], s2_seeds=cur["s2_seeds"], origin="user")
+    new = {k["term"]: k.get("counted_from") for k in am.build_brief(world, "p").data["profile"]["core"]}
+    assert new["robot manipulation"] is None and new["tactile sensing"]
     by_title = {r["title"]: (r["more"], r["useful"], r["out"]) for r in b.data["reactions"]}
     assert by_title == {HITS[0]["title"]: (1, 0, 0), HITS[1]["title"]: (0, 1, 0), HITS[2]["title"]: (0, 0, 1)}
     missed = {t["term"]: t for t in b.data["missed_terms"]}

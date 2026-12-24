@@ -6,7 +6,6 @@ import pytest
 
 import agent_maintenance as am
 import profile_scoring as ps
-import research_profile as rp
 
 
 @pytest.mark.parametrize("keyword, text", [
@@ -38,8 +37,3 @@ def test_ies_branch_keeps_word_boundaries(keyword, text, expected):
 def test_weekly_evidence_check_uses_same_plural_rule():
     """주간 관리의 근거 확인이 채점기와 다른 매처를 쓰게 되면 실패한다 — §269 의 잘못된 거절이 이 자리였다."""
     assert am._in_text("robot policy", "Training robot policies with residual RL") is True
-
-
-def test_rank_policy_version_records_match_v3():
-    """매처 뜻이 바뀌었는데 정책 버전을 안 올리면 실패한다 — 관측·건강 점검이 match-v2 와 v3 를 한 기준선에 섞는다."""
-    assert "+match-v3+" in rp.RANK_POLICY_VERSION

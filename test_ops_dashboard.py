@@ -107,6 +107,10 @@ def test_keyword_table_links_hits_reactions_and_weight_history(tmp_path):
     assert rows["alpha"]["hits_28d"] == 2 and rows["alpha"]["more"] == 1 and rows["alpha"]["out"] == 1
     assert rows["beta"]["hits_28d"] == 1 and rows["beta"]["out"] == 1 and rows["beta"]["more"] == 0
     assert rows["alpha"]["origin"] == "user" and rows["beta"]["origin"] == "agent"
+    # 첫 revision 의 키워드는 "더한 날"이 없고, 뒤에 더한 것만 있다 — 28일보다 오래전에 더한 것도 빠진다(2026-12-23)
+    assert rows["alpha"]["added_on"] is None and rows["beta"]["added_on"] == now.astimezone(rp.time_policy.KST).date().isoformat()
+    later = {r["term"]: r["added_on"] for r in od.keyword_table(db, "p", now=now + timedelta(days=29))}
+    assert later == {"alpha": None, "beta": None}
     assert rows["alpha"]["first_weight"] == 1.0 and rows["alpha"]["weight"] == 1.2 and [h[2] for h in rows["alpha"]["history"]] == [1.0, 1.2]
 
 

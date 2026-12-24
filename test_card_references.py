@@ -230,3 +230,39 @@ def test_comparison_rows_need_a_numeric_value_cell():
     assert match("같은 표 · ReAct ·  · 인용 12회") is None
     assert match("같은 표 · X · 71.0† · 표 1") == ("같은 표", "X", "71.0†", "표 1")
     assert match("같은 표 · X · 0.667 (0.186)") == ("같은 표", "X", "0.667 (0.186)", None)
+
+
+def _switched(second=("Method", "Success Rate (%)", "Recall (%)")):
+    """본문 중간에 머리가 다시 나오는 표. 첫 칸 아래는 같은 방법 이름이 되풀이된다."""
+    grid = [["Method", "Success Rate (%)", "F1 (%)"], ["Rival", "50.0", "9.0"], ["NewMethod (Ours)", "60.0", "8.0"],
+            list(second), ["Rival", "90.0", "7.0"], ["Flow-X", "95.0", "6.0"], ["NewMethod (Ours)", "80.0", "5.0"]]
+    return {"id": "S4.T5", "caption": "Table 5: Results on Toy-bench.", "grid": grid, "header_rows": 1, "reheads": [3]}
+
+
+def test_values_under_a_new_header_are_not_compared_with_the_old_column():
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 다시 나온 머리를 무시해 뒤 행에 앞 열 이름을 붙이거나, 이름이 같은 열이라도 머리가 바뀐 앞뒤 값을
+    같은 열로 견주거나, 머리 행 자체를 방법 행으로 세면 실패한다."""
+    t = _switched()
+    results = pr.table_results([t], method="NewMethod", benchmarks=["Toy-bench"], context="")
+    by_row = {(r["locator"].rsplit(":", 1)[1], r["metric"]): r["value"] for r in results}
+    assert by_row["r2c2", "F1 (%)"] == 8.0 and by_row["r6c2", "Recall (%)"] == 5.0
+    assert not any(r["locator"].rsplit(":r", 1)[1].startswith("3c") for r in results)
+    own = [r for r in results if r["own"] and r["metric"] == "Success Rate (%)"]
+    assert [[b["value"] for b in rf._baselines(results, m, "NewMethod")] for m in own] == [[50.0], [95.0, 90.0]]
+    assert 3 not in pr.row_blocks(t)
+    # 앞 머리 아래에 이 논문 행이 없어도 참고 결과로 끌어오지 않는다 — 같은 번호의 다른 열이다.
+    late = _switched()
+    late["grid"][2] = ["Flow-X", "55.0", "8.0"]
+    results = pr.table_results([late], method="NewMethod", benchmarks=["Toy-bench"], context="")
+    assert [rf._references(results, m, "NewMethod", [late]) for m in results if m["own"] and m["metric"] == "Success Rate (%)"] == [[]]
+    # 긴 표를 끊어 같은 머리를 되풀이한 것은 한 표다 — 앞뒤 값을 그대로 견준다.
+    same = _switched(("Method", "Success Rate (%)", "F1 (%)"))
+    results = pr.table_results([same], method="NewMethod", benchmarks=["Toy-bench"], context="")
+    first = next(r for r in results if r["own"] and r["value"] == 60.0)
+    assert [b["value"] for b in rf._baselines(results, first, "NewMethod")] == [95.0, 90.0, 50.0]
+
+
+def test_leading_block_name_is_a_block_like_the_later_ones():
+    grid = [["Fixed View"] * 3, ["Method", "Success Rate (%)", "F1 (%)"], ["Rival", "50.0", "9.0"], ["View Search"] * 3, ["Rival", "70.0", "8.0"]]
+    t = {"id": "T1", "caption": "", "grid": grid, "header_rows": 2, "lead_block": True}
+    assert pr.row_blocks(t) == {2: ("0:Fixed View", "Fixed View"), 4: ("3:View Search", "View Search")}

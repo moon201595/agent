@@ -216,21 +216,10 @@ _parse_arxiv_feed = http_client.parse_arxiv_feed
 
 
 
-# 본문이 아닌 것들. 남겨두면 네비게이션·각주의 숫자가 원문 텍스트를 오염시켜
-# ⑤ 대조에서 없는 숫자를 통과시킨다.
-_HTML_DROP = ["script", "style", "nav", "header", "footer", "noscript"]
-
-
 def _text_from_html(html: str) -> str:
-    """arXiv HTML(LaTeXML 판)에서 본문 텍스트만 뽑는다."""
-    from bs4 import BeautifulSoup  # 지연 임포트: 서버 기동 속도 유지
-
-    # lxml 을 쓰지 않는다 — 의존성을 늘릴 만큼 이득이 크지 않다
-    soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(_HTML_DROP):
-        tag.decompose()
-    root = soup.find("article") or soup.body or soup
-    return root.get_text("\n", strip=True)
+    """arXiv HTML(LaTeXML 판)에서 본문 텍스트만 뽑는다 — 수식·표 규칙은 `arxiv_text` 하나가 맡는다(2026-12-22)."""
+    import arxiv_text
+    return arxiv_text.text_from_html(html)
 
 
 def _text_from_pdf(path: Path) -> str:
@@ -266,8 +255,10 @@ def _extract_images_from_html(html: str, base_url: str) -> list[dict]:
 
     from bs4 import BeautifulSoup
 
+    import arxiv_text
+
     soup = BeautifulSoup(html, "html.parser")
-    for tag in soup(_HTML_DROP):
+    for tag in soup(arxiv_text.DROP_TAGS):
         tag.decompose()
     root = soup.find("article") or soup.body or soup
 

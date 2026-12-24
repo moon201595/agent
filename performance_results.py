@@ -123,7 +123,7 @@ def performance_evidence(text: str, claims: list[dict], source: str, method: str
     for bench in benches:
         pat = _bench_re(bench)
         found = [(i, s) for i, s in enumerate(sentences, start=1)
-                 if len(s) <= 600 and pat.search(s) and _metric(s) and _scored_value(s) and _about_this_paper(s, method)]
+                 if len(s) <= 600 and not sentence_grounding.is_table_row(s) and pat.search(s) and _metric(s) and _scored_value(s) and _about_this_paper(s, method)]
         if not found:
             continue
         i, s = min(found, key=lambda item: (_sentence_rank(item[1]), item[0]))
@@ -146,6 +146,8 @@ def reported_sentences(text: str, source: str) -> list[dict]:
     previous_own = False
     previous_caption = False
     for index, sentence in enumerate(sentence_grounding.segment_sentences(text), 1):
+        if sentence_grounding.is_table_row(sentence):
+            continue
         own = bool(_SELF_RE.search(sentence)) and not _OTHERS_RE.search(sentence)
         continuation = previous_own and bool(re.match(r"^It (?:also )?(?:improves|achieves|reaches|obtains)\b", sentence, re.I))
         good = (len(sentence) <= 320 and not previous_caption and not any(_sentence_rank(sentence)[:2])
@@ -180,6 +182,25 @@ _MEAN_RE = re.compile(r"(?i)\b(?:mean|avg\.?|average|overall|total|all)\b")
 _DERIVED_ROW_RE = re.compile(r"(?i)(?:rel(?:ative|\.)?\s*|abs(?:olute|\.)?\s*)?(?:improvement|improv\.|impr\.|imp\.)\s*(?:\(.*\))?|(?:Δ|\\Delta)\s*(?:\((?![^)]*\b(?:ours?|proposed)\b)[^)]*\))?")   # "Δ (Ours)" 는 방법 이름(Codex 검토 2026-11-03)
 _METHOD_HEADER_RE = re.compile(r"(?i)^(?:methods?|models?|approach(?:es)?|baselines?|settings?|backbone)$")
 _ABLATION_RE = re.compile(r"(?i)\babla(?:tion|te|ting)\b|\bcontribution of\b|\beffect of\b")
+# 설명문 **첫 문장**이 다른 양을 잰 표(데이터 통계·설정값·저장 공간·속도)라고 밝히면 본문의 지표를 빌려 붙이지 않는다 — 2026-12-23 실측: "Statistics
+# of the retrieval evaluation datasets" 의 질의 수와 "memory index storage (MB)" 가 nDCG@10 으로, 하이퍼파라미터 표의 학습률이 성공률로 저장됐다.
+# 뒤 문장은 안 본다 — "Performance comparison on LIBERO. Policy input notation: …" 처럼 성능 표도 표기·시간 설명을 덧붙인다(2610.12914).
+_OTHER_QUANTITY_RE = re.compile(
+    r"(?i)\b(?:hyper-?\s?parameters?|statistics|storage|latency|run-?time|throughput|(?<!data )(?<!sample )efficiency|"
+    r"(?:inference|training|wall-clock) (?:time|speed|cost)|overhead|peak memory|memory (?:usage|footprint|consumption|cost)|"
+    r"token (?:usage|consumption|cost)|api cost|flops|parameter counts?)\b|\((?:[KMG]B|ms|s|sec|min|h|hours?|Hz|FPS|USD|\$|tokens?)\)")
+
+
+def _caption_lead(caption: str) -> str:
+    """설명문의 첫 문장("Table 1:" 뺌). "vs."·"et al." 뒤는 문장 끝이 아니다. "… on LIBERO. Inference time …" 처럼 대문자·숫자로 끝나도 끊는다."""
+    text = re.sub(r"(?i)^\s*table\s+[\w.]+\s*[:.]\s*", "", caption)
+    return re.split(r"(?<=[\w)\]%])(?<!\bvs)(?<!\bal)(?<!\bFig)(?<!\bTab)(?<!\bEq)(?<!\bapprox)(?<!\.[a-z])\.\s+(?=[A-Z])", text, maxsplit=1)[0]
+
+
+def _measures_other(caption: str) -> bool:
+    return bool(_OTHER_QUANTITY_RE.search(_caption_lead(caption)))
+
+
 MAX_COLUMNS_PER_KEY = 8          # 한 (벤치마크, 지표)에 열이 이보다 많으면 범주별 열이다 — 평균 열만 쓴다
 
 
@@ -251,7 +272,7 @@ def benchmark_candidates(text: str, claims: list[dict] | None = None) -> list[st
     import sota_claims
     out = [b for c in claims or [] for b in c.get("benchmarks") or []]
     for sent in sentence_grounding.segment_sentences(text or "")[:4000]:
-        if len(sent) <= 600:
+        if len(sent) <= 600 and not sentence_grounding.is_table_row(sent):
             out.extend(sota_claims._benchmarks(sent))
     # 실제 2026-10-12 재생에서 나온 서지·구현 후보다. 임의의 새 금지어를 늘리지 않는다.
     out.extend(re.findall(r"(?<![\w-])([A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+) benchmark\b", text or ""))
@@ -287,7 +308,7 @@ def _context_metric(context: str, bench: str) -> str:
     서로 다른 지표의 근거가 있으면 모두 버린다.
     """
     sentences = [clause.strip() for sentence in sentence_grounding.segment_sentences(context)
-                 for clause in sentence.split(";") if clause.strip()]
+                 if not sentence_grounding.is_table_row(sentence) for clause in sentence.split(";") if clause.strip()]
     evidence = []
     for i, sentence in enumerate(sentences):
         if len(sentence) > 600 or not _bench_re(bench).search(sentence):
@@ -354,8 +375,19 @@ def row_blocks(table: dict) -> dict[int, tuple[str, str]]:
     "Gemini-3-Flash" 를 3.0 으로 읽어 구획 머리를 놓쳤다(2026-10-13 재생). 글자가 있으면 이름이다."""
     grid = table.get("grid") or []
     groups = set(table.get("group_rows") or [])         # 칸 구조로 확인한 "첫 칸 + 나머지 전폭" 행(arxiv_tables._group_rows)
+    again = set(table.get("reheads") or ())             # 본문 중간에 다시 나온 머리 행 — 열 이름이지 구획·방법이 아니다
     block, out, outer = ("", ""), {}, ""
+    if table.get("lead_block"):                         # 맨 위 전폭 제목이 첫 구획 이름인 표(2612.34207 표 2) — 뒤 구획과 같은 방식으로 이름을 단다
+        outer = model_label(grid[0][0])
+        block = (f"0:{outer}", outer)
+    head = grid[table["header_rows"] - 1] if table.get("header_rows") else []
     for r in range(table.get("header_rows") or 0, len(grid)):
+        if r in again:
+            # 머리가 바뀌면 같은 번호의 열이 다른 열이다 — 구획도 갈라 앞뒤 값을 비교하지 않는다. 같은 머리를 되풀이한 것(긴 표의 이어짐)은 그대로 잇는다.
+            if grid[r] != head:
+                block = (f"{r}:{block[1]}", block[1])
+            head = grid[r]
+            continue
         row = grid[r]
         first = row[0].strip() if row else ""
         rest = [c.strip() for c in row[1:]]
@@ -431,7 +463,8 @@ def _table_benchmarks(t: dict, caption: str, benchmarks: list[str], context: str
         if referenced:
             in_caption = [referenced]
     # 벤치마크별 열이 있으면 독립 Avg를 캡션의 한 후보에 배정하지 않는다.
-    if any(_bench_in(arxiv_tables.column_path(t, c), benchmarks) for c in range(len(t["grid"][0]))):
+    if any(_bench_in(arxiv_tables.column_path(t, c, r), benchmarks)
+           for r in (None, *(h + 1 for h in t.get("reheads") or ())) for c in range(len(t["grid"][0]))):
         in_caption = []
     return in_caption
 
@@ -457,7 +490,7 @@ def _lead_number(text: str | None) -> str:
 @functools.lru_cache(maxsize=4)
 def _sentences(context: str) -> tuple[str, ...]:
     """본문 문장 분리는 한 번만 — 표마다·주장마다 다시 나누면 주장 수 × 표 수로 커진다(Codex 검토 P2)."""
-    return tuple(sentence_grounding.segment_sentences(context))
+    return tuple(s for s in sentence_grounding.segment_sentences(context) if not sentence_grounding.is_table_row(s))
 
 
 # 값의 주체가 이 방법이 아닐 수 있는 문형 — 값 앞에 비교·관계절이 오면 그 값은 다른 방법의 것일 수 있다(Codex 검토 P2:
@@ -534,8 +567,14 @@ def _plus_base_row(table: dict, row: int, blocks: dict[int, tuple[str, str]]) ->
     return prev
 
 
-def _author_metric_columns(tables: list[dict], *, method: str, benchmarks: list[str], context: str) -> dict[tuple[int, int], dict]:
-    """머리에 지표 이름이 없는 열 중 **저자가 문장에서 지표 이름과 함께 말한 값**이 들어 있는 열 — {(표 순번, 열): {metric, sentence, value, row}}.
+def column_id(table: dict, row: int, col: int) -> tuple[int, int]:
+    """그 행에서 본 열의 신원 — (걸리는 머리의 첫 행, 열 번호). 본문 중간에 머리가 다시 나오면 번호가 같아도 다른 열이다."""
+    import arxiv_tables
+    return next(iter(arxiv_tables.head_rows(table, row)), 0), col
+
+
+def _author_metric_columns(tables: list[dict], *, method: str, benchmarks: list[str], context: str) -> dict[tuple[int, int, int], dict]:
+    """머리에 지표 이름이 없는 열 중 **저자가 문장에서 지표 이름과 함께 말한 값**이 들어 있는 열 — {(표 순번, 머리 행, 열): {metric, sentence, value, row}}.
 
     2026-10-13 2610.13494(HMA): 핵심 열 "Overall Metrics (%) / All (75)" 에 지표 낱말이 없어 버려지고, 부분집합(Lite 22개) 열이 대표값이 됐다.
     초록은 "Across 75 Kaggle tasks in MLE-bench, HMA reaches ... any-medal rate of 78.2%" 라고 그 값을 직접 말한다. 받는 조건(하나라도 어긋나면 버린다):
@@ -581,8 +620,8 @@ def _author_metric_columns(tables: list[dict], *, method: str, benchmarks: list[
                 continue
             bench = _bench_in(path, benchmarks) or (in_caption[0] if len(in_caption) == 1 else "")
             own_cells.append((ti, cell, bench, path, caption))
-    found: dict[tuple[int, int], dict] = {}
-    rejected: set[tuple[int, int]] = set()
+    found: dict[tuple[int, int, int], dict] = {}
+    rejected: set[tuple[int, int, int]] = set()
     for (bench, key, value), (metric, sentence) in claims.items():
         hits = [(ti, cell, path, caption) for ti, cell, b, path, caption in own_cells if b == bench and _lead_number(cell["text"]) == value]
         if len(hits) != 1:
@@ -595,7 +634,7 @@ def _author_metric_columns(tables: list[dict], *, method: str, benchmarks: list[
                 or (cap_metric and metric_key(cap_metric) != key)
                 or any(not re.search(r"(?<![\d.])" + n + r"(?![\d.])", sentence) for n in re.findall(r"\((\d+)\)", joined))):
             continue
-        slot = (ti, cell["col"])
+        slot = (ti, *column_id(tables[ti], cell["row"], cell["col"]))
         if slot in found and metric_key(found[slot]["metric"]) != key:
             rejected.add(slot)                               # 한 열에 서로 다른 지표 — 버린다
         found.setdefault(slot, {"metric": metric, "sentence": sentence[:300], "value": value, "row": cell["row"]})
@@ -630,7 +669,8 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
         if not t.get("grid"):
             continue
         caption = t.get("caption") or ""
-        cap_metric = _unique_metric(caption)
+        # 첫 문장이 다른 양을 잰 표라고 하면 뒤 문장의 지표("Accuracy is reported separately.")도 이 표의 것이 아니다(Codex 검토)
+        cap_metric = _unique_metric(_caption_lead(caption) if _measures_other(caption) else caption)
         if _ABLATION_RE.search(caption):
             continue                                        # 절제 실험 표 — 변형 행은 경쟁 결과가 아니다(행 이름도 "✓" 뿐이다)
         transposed = _transposed_results(t, ti, method, benchmarks)
@@ -650,13 +690,23 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
             defined = _defined_pass_metric(path[-1], context) if path else ""
             if defined:
                 path = path[:-1] + [defined + " / " + path[-1]]
-            recovered = author.get((ti, cell["col"]))
+            column = column_id(t, cell["row"], cell["col"])
+            recovered = author.get((ti, *column))
             if recovered and path and not _is_metric(" / ".join(path)):
                 path = [recovered["metric"]] + path
             bench_hint = _bench_in(path, benchmarks) or (in_caption[0] if len(in_caption) == 1 else "")
             if not _is_metric(caption) and context and bench_hint and bench_hint not in context_metrics:
                 context_metrics[bench_hint] = _context_metric(context, bench_hint)
-            inferred = cap_metric or (context_metrics.get(bench_hint, "") if not _is_metric(caption) else "")
+            inferred = cap_metric or (context_metrics.get(bench_hint, "") if not (_is_metric(caption) or _measures_other(caption)) else "")
+            # 구획 이름이 자기 지표를 밝히면("Never lifted ↓") 설명문의 지표는 그 구획의 것이 아니다 — 2612.34118 표 1 의 파지 실패율이 성공률로
+            # 저장됐다(2026-12-23). 구획 이름이 아는 지표면 그것을 쓰고, 모르는 지표면 그 행들을 버린다 — 방향이 같아도
+            # 다른 양일 수 있다("Grasp attempts ↑" 의 3 이 성공률 3 이 된다, Codex 검토).
+            block_label = blocks[cell["row"]][1]
+            if _ARROW_RE.search(block_label) and not _is_metric(" / ".join(path)):
+                if _is_metric(block_label):
+                    path = [block_label] + path
+                elif inferred:
+                    continue
             # 지표 없는 열은 평균·벤치마크 자체·캡션이 명시한 시행 설정에만 보충한다.
             if path and not _is_metric(" / ".join(path)) and inferred and (
                     (_MEAN_RE.fullmatch(path[-1].rstrip(".")) or all(_bench_re(bench_hint).fullmatch(p) for p in path)
@@ -689,7 +739,7 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
             rows.append({"benchmark": bench, "metric": metric, "bench_key": norm_key(bench), "metric_key": metric_key(metric),
                          "direction": direction(joined), "value": cell["value"], "text": cell["text"], "model": model, "own": own,
                          # 표 순번을 넣는다 — 한 figure 에 표가 둘이면 파서가 같은 id 를 준다(Codex 재현: DS 표·SR 표가 같은 키로 덮였다).
-                         "locator": f"{t.get('id')}#{ti}:r{cell['row']}c{cell['col']}", "caption": caption[:160], "_col": cell["col"],
+                         "locator": f"{t.get('id')}#{ti}:r{cell['row']}c{cell['col']}", "caption": caption[:160], "_col": column,
                          **({"block_id": blocks[cell["row"]][0], "block": blocks[cell["row"]][1]} if blocks[cell["row"]][0] else {}),
                          **({"_base_row": base_row} if base_row is not None else {}),
                          # 지표 이름을 저자 문장에서 확인한 열 — 근거 문장을 남기고, 그 값을 말한 이 논문 칸은 대표값으로 앞세운다.
@@ -698,7 +748,7 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
                             if recovered else {})})
         # 범주·fold 별 열은 쌓지 않는다. 같은 머리 아래(마지막 칸만 다른 열들)에 평균 열(Mean·Avg)이 있으면 **그 평균 열만**, 없는데 열이
         # MAX_COLUMNS_PER_KEY 보다 많으면 범주별 표로 보고 버린다(2026-09-30 실측: P³-SAM 표가 Fold-0/1/2/MEAN 을 따로 두었다).
-        groups: dict[tuple[str, str], set[int]] = {}
+        groups: dict[tuple[str, str], set[tuple[int, int]]] = {}
         means: dict[tuple[str, str], bool] = {}
         for r in rows:
             parent = (r["bench_key"], norm_key(r["metric"].rsplit(" / ", 1)[0]) if " / " in r["metric"] else "")
@@ -716,7 +766,7 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
                 if seen[(r["locator"].split(":r")[0], r["locator"].split(":r")[1].split("c")[0], r["bench_key"], r["metric_key"])] == 1]
         _mark_gains(rows)
         for r in rows:
-            parent, col = r.pop("_parent"), r.pop("_col")
+            parent, _ = r.pop("_parent"), r.pop("_col")
             last_is_mean = " / " in r["metric"] and bool(_MEAN_RE.search(r["metric"].rsplit(" / ", 1)[1]))
             if parent[1] and means.get(parent) and not last_is_mean:
                 continue
@@ -724,10 +774,10 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
                 continue
             out.append(r)
     for result in out:
-        location = re.search(r"#(\d+):r\d+c(\d+)$", result["locator"])
+        location = re.search(r"#(\d+):r(\d+)c(\d+)$", result["locator"])
         if location:
             table = tables[int(location[1])]
             result.update(_table_metadata(table.get("caption") or "",
-                                          arxiv_tables.column_path(table, int(location[2])),
+                                          arxiv_tables.column_path(table, int(location[3]), int(location[2])),
                                           result["text"], result["metric"]))
     return out

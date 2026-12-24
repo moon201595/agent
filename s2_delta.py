@@ -28,6 +28,7 @@ S2 검색은 arXiv 처럼 정확 필드 매칭이 아니라 관련도 매칭이�
 from __future__ import annotations
 
 import http_client
+import profile_scoring
 import research_profile
 import time
 from datetime import datetime
@@ -44,24 +45,14 @@ PER_KEYWORD_LIMIT = 100
 # **101번째가 있는지 확인하지도 않고 "done" 으로 기록**했다 — 못 본 것을
 # 봤다고 말하는 것이라 그 자체로 규칙 8 위반이다.
 #
-# **2026-09-08 정정.** 처음 이 주석은 "done 은 래칫을 전진시키므로 그 창의
-# 나머지 논문은 다시는 조회되지 않는다"고 썼는데 **둘 다 사실이 아니다.**
-# (1) 일일 검색의 시작 시각은 `research_profile.next_since` 가 정하는데
-#     `source` 기본값이 "arxiv" 라 **S2 의 status 는 커서에 한 번도 안 쓰인다.**
-# (2) arXiv 쪽도 "영영"이 아니다 — `next_since` 가 `min(커서, 지금-5일)` 을
-#     쓰므로(REINDEX_SAFETY_DAYS=5) 매일 도는 한 최근 5일은 늘 다시 훑는다.
-#     실측(2026-09-08): 다음 검색 시작이 정확히 5일 전이었다.
-# 근거를 확인하지 않고 주장을 적은 것이고, 이 저장소가 "주석이 코드보다 강한
-# 주장을 한다"고 적어 둔 그 함정이다. status 를 정직하게 남기는 이유는 래칫이
-# 아니라 **기록이 사실과 맞아야 하기 때문**이다. 남은 구멍(S2 가 놓친 구간이
-# 어디에도 반영되지 않는다)은 §8 에 적었다.
+# status 는 검색 창을 움직이지 않는다 — S2 는 지난 실행을 이어받지 않고 늘 최근 21일을 본다(`research_profile.S2_WINDOW_DAYS`, 2026-12-23 §298.
+# 09-08~12-22 에는 창을 붙잡았고, 그래서 arXiv 까지 옛 날짜에 묶였다). status 를 정직하게 남기는 이유는 **기록이 사실과 맞아야 하기 때문**이다.
 #
 # 그렇다고 끝까지 넘기지는 않는다. 페이지 하나가 호출 하나이고 S2 는 429 를
 # 잘 낸다(§8-34). 3페이지 = 키워드당 최대 300편이면, 실측(09-03: 6키워드
 # 266편)의 창 전체보다 크다 — 정상적인 날에는 첫 페이지에서 끝난다. 상한에
 # 걸려 못 본 게 남으면 truncated 로 표시한다. **다만 상한(page_cap)은 partial 로
-# 세지 않는다**(2026-09-08, §8-78 ②) — 그건 사고가 아니라 우리가 고른 범위이고,
-# partial 로 남기면 창이 안 전진해 다음 날 같은 창을 다시 훑고 또 상한에 걸린다.
+# 세지 않는다**(2026-09-08, §8-78 ②) — 그건 사고가 아니라 우리가 고른 범위다.
 # 예산 소진·페이지 실패·offset 상한만 partial 이다. 상한에 걸린 사실은
 # keywords_capped 와 query 의 capped×N 으로 남는다 — 기록에서 사라지지 않는다.
 MAX_PAGES_PER_KEYWORD = 3
@@ -281,10 +272,7 @@ async def find_new_papers_since(
             # 관련도 순 앞쪽 300편이면 충분하다고 판단해 그렇게 정했고,
             # 실측에서 가장 많은 키워드도 218편으로 그 아래였다.
             #
-            # 그걸 partial 로 남기면 **창이 안 전진해 다음 날 같은 창을 다시
-            # 훑고 또 상한에 걸린다.** 볼 생각도 없는 논문 때문에 호출만 매일
-            # 늘어난다. 예산 소진·페이지 실패·offset 상한은 사고이므로 그대로
-            # partial 이다 — 그건 우리가 고른 것이 아니다.
+            # 예산 소진·페이지 실패·offset 상한은 사고이므로 그대로 partial 이다 — 그건 우리가 고른 것이 아니다.
             if found.reason == "page_cap":
                 capped += 1
             else:
@@ -295,8 +283,7 @@ async def find_new_papers_since(
                 "offset_ceiling": "S2 offset 상한(1000)에 걸렸다",
                 "page_failure": "뒤 페이지가 실패해 앞쪽만 살렸다",
             }.get(found.reason, "다 받지 못했다")
-            tail = ("범위대로 받았으므로 창은 전진한다" if found.reason == "page_cap"
-                    else "이 실행은 partial 로 기록한다")
+            tail = "실행 상태는 그대로 둔다" if found.reason == "page_cap" else "이 실행은 partial 로 기록한다"
             print(f"  [S2] '{keyword}' — {why}"
                   f"{f' (전체 {found.total}편 중 {len(found.papers)}편)' if found.total else ''}"
                   f" — {tail}", flush=True)
@@ -320,17 +307,9 @@ async def find_new_papers_since(
     # 2026-09-07 §8-70 고침: `failed` 가 partial 조건에 없어서 **6개 중 5개가
     # 실패해도 searched == 6 이면 done** 이었다. 잘린 키워드(truncated)도 마찬가지다.
     #
-    # **2026-09-08 정정 두 번.** (1) 원래 "done 은 래칫을 전진시키므로 그 창의
-    # 나머지 논문은 다시 조회되지 않는다"고 적혀 있었는데, 그때는 S2 의 status 가
-    # 커서 계산에 아예 안 쓰였다. (2) **그런데 그날 오후 §8-76 으로 쓰이게 됐다** —
-    # 이제 이 status 는 창을 실제로 붙잡는다. 정정문이 다시 낡은 경우라 여기 남긴다.
-    # 기록이 사실과 달라지면 나중에 그 기록으로 아무것도 설명할 수 없다.
-    #
-    # **2026-09-08 §8-78 ②**: 페이지 상한(page_cap)은 partial 로 세지 않는다.
-    # 그건 사고가 아니라 우리가 고른 범위이고, partial 로 남기면 창이 영원히
-    # 안 전진한다. 대신 `keywords_capped` 로 남겨 기록에서 사라지지 않게 한다 —
-    # `done` 은 "우리가 보기로 한 범위를 다 봤다"이지 "세계의 모든 논문을
-    # 확인했다"가 아니다.
+    # **2026-09-08 §8-78 ②**: 페이지 상한(page_cap)은 partial 로 세지 않는다. 그건 사고가 아니라 우리가 고른 범위다. 대신 `keywords_capped` 로 남겨
+    # 기록에서 사라지지 않게 한다 — `done` 은 "우리가 보기로 한 범위를 다 봤다"이지 "세계의 모든 논문을 확인했다"가 아니다.
+    # 이 status 는 기록용이고 다음 검색의 시작일에는 안 쓰인다(§298, 위 MAX_PAGES_PER_KEYWORD 주석).
     if keywords and failed == len(keywords):
         status = "failed"
     elif searched < len(keywords) or failed or blocked:
@@ -378,6 +357,14 @@ S2_REDUNDANT_KEYWORDS = {
 }
 
 
+def longest_waiting_first(keywords: list[str], last_tried: dict[str, str]) -> list[str]:
+    """가장 오래 못 부른 시드부터(한 번도 안 부른 것이 맨 앞, 같으면 원래 순서). 예산(300초)은 앞 두세 개에서 거의 끝난다 — 순서가 늘
+    가나다라 뒤쪽 시드가 굶었다(2026-12-23 실측 22회 중 못 부른 횟수: vision-language-action 11, multi-agent system 20). 창이 늘 최근 21일이라
+    며칠에 한 번만 차례가 와도 그사이 논문을 잃지 않는다. 호출 수는 그대로다. 날짜로 돌리지 않는 이유: 시드가 7의 배수면 주말 차례의
+    시드가 영영 빠진다(Codex 검토)."""
+    return sorted(keywords, key=lambda k: last_tried.get(k, ""))
+
+
 def keywords_for_s2(profile: dict, min_weight: float = S2_MIN_KEYWORD_WEIGHT) -> list[str]:
     """S2 로 **질의할** 키워드 — 프로필의 `s2_seeds`, 없으면 가중치 상위 계층.
 
@@ -393,7 +380,8 @@ def keywords_for_s2(profile: dict, min_weight: float = S2_MIN_KEYWORD_WEIGHT) ->
     **시드가 비면 종전 그대로 가중치로 고른다** — 구형 프로필 하위 호환이고,
     "S2 를 끈다"는 뜻이 아니다. 끄려면 상위 계층을 비우면 된다.
     """
-    seeds = [s for s in (profile.get("s2_seeds") or []) if s and s.strip()]
+    # 묶음은 채점 전용이다. **먼저** 뺀다 — 시드가 묶음뿐인 프로필을 "시드 있음"으로 보면 S2 가 통째로 꺼진다(2026-12-23 Codex 검토).
+    seeds = [s for s in (profile.get("s2_seeds") or []) if s and s.strip() and not profile_scoring.is_compound(s)]
     if seeds:
         picked = list(dict.fromkeys(seeds))
     else:
@@ -401,6 +389,6 @@ def keywords_for_s2(profile: dict, min_weight: float = S2_MIN_KEYWORD_WEIGHT) ->
         picked = [kw for kw in profile.get("core_topics", [])
                   if float(weights.get(kw, 1.0)) >= min_weight]
     # 대신할 키워드가 실제로 질의 목록에 있을 때만 뺀다 — 없으면 그 개념을
-    # 통째로 잃는다.
+    # 통째로 잃는다. 묶음 키워드("VLA + pruning")는 채점 전용이라 질의하지 않는다(2026-12-23) — 하나당 호출 하나를 헛쓴다.
     return [kw for kw in picked
-            if S2_REDUNDANT_KEYWORDS.get(kw) not in picked]
+            if S2_REDUNDANT_KEYWORDS.get(kw) not in picked and not profile_scoring.is_compound(kw)]

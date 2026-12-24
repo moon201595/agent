@@ -63,14 +63,38 @@ def _hard_split(sentence: str) -> list[str]:
     return parts
 
 
+# 표의 한 행(`arxiv_text.table_rows`, 2026-12-22). 한글이 든 표시라 예전 저장 본문에는 없다 — 그 본문의 문장 번호는 그대로다.
+TABLE_ROW_OPEN = "⟦표 "
+TABLE_ROW_CLOSE = "⟧"
+_TABLE_ROW_RE = re.compile(r"⟦표 [^⟦⟧]*⟧")
+
+
+def is_table_row(sentence: str) -> bool:
+    """표의 한 행인가 — 저자 주장·지표 정의처럼 **문장**을 찾는 곳은 이것을 건너뛴다. 행을 문장으로 읽으면 "Ours"·수치가 있는 행이 저자의 말로 인용된다."""
+    return sentence.startswith(TABLE_ROW_OPEN)
+
+
 def segment_sentences(text: str) -> list[str]:
     """원문을 문장 단위로 나눈다. 결정적 함수 — 같은 입력엔 항상 같은 출력.
 
     완벽한 언어학적 문장 경계가 목적이 아니다 — "인용 하나가 가리키는 범위가
     좁고 안정적"이면 충분하다. PDF 추출 잡음(줄바꿈이 문장 중간에 낀 것 등)에
-    대비해 먼저 공백을 전부 정규화한다.
+    대비해 먼저 공백을 전부 정규화한다. 표의 행 표시가 있으면 행 하나를 문장
+    하나로 둔다 — 마침표가 없는 표가 600자마다 아무 데서나 끊기지 않게.
     """
     normalized = re.sub(r"\s+", " ", text).strip()
+    out: list[str] = []
+    start = 0
+    for row in _TABLE_ROW_RE.finditer(normalized):
+        out.extend(_segment_prose(normalized[start:row.start()].strip()))
+        out.append(row.group())
+        start = row.end()
+    out.extend(_segment_prose(normalized[start:].strip()))
+    return out
+
+
+def _segment_prose(normalized: str) -> list[str]:
+    """공백을 정규화한 글을 문장으로. 표의 행은 여기 오지 않는다."""
     if not normalized:
         return []
 

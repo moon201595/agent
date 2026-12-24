@@ -1,6 +1,6 @@
 """① 검색·② 선별 — 프로필 하나의 하루치 후보를 만든다(`scan_profile`). 2026-09-17 에 `run_profile_scan.py`(1,165줄)에서 갈라냈다(§8-155).
 
-여기 있는 것: arXiv 질의 생성·분할 던지기(`ARXIV_TERMS_PER_QUERY`), 델타 창(`next_since`, 두 소스 중 뒤처진 쪽), arXiv·S2 검색, 후보 병합·
+여기 있는 것: arXiv 질의 생성·분할 던지기(`ARXIV_TERMS_PER_QUERY`), 소스별 검색 창(`research_profile.search_start`), arXiv·S2 검색, 후보 병합·
 채점(`profile_scoring.score_and_rank`)·관측 기록, 이미 요약된 논문 걸러내기(`_already_summarized`·`_summary_exists`).
 여기 없는 것: 본문·요약(④⑤, `batch_summarize`)·다이제스트·발송 — 그건 `run_profile_scan.scan_and_digest` 와 `scan_deliver` 다.
 함수 이름·시그니처는 옮기기 전과 같다. `run_profile_scan` 이 같은 이름을 다시 내보내므로 옛 import 경로도 그대로 돈다.
@@ -25,14 +25,27 @@ import selection
 import storage
 
 
+def searchable(core_topics: list[str]) -> list[str]:
+    """검색에 보내는 키워드 — 묶음("VLA + pruning")은 채점 전용이라 뺀다. 그 문구를 그대로 쓴 논문은 없어 질의 항만 차지한다."""
+    return [kw for kw in core_topics if not profile_scoring.is_compound(kw)]
+
+
 def _arxiv_query_from_core_topics(core_topics: list[str]) -> str:
     """프로필의 core_topics(OR 조건, 설계 문서 §1)를 arXiv 검색 쿼리로 조립.
     여러 단어 키워드는 따옴표로 묶어 구문 검색되게 한다 — 안 묶으면 arXiv가
     "digital"과 "twin"을 각각 독립된 단어로 봐서 무관한 논문까지 걸린다."""
     # 키워드 안의 따옴표는 arXiv 질의 문법을 깬다(Codex 검토 2026-09-16) — 빼고 보낸다(매처는 원문 그대로 채점한다).
-    clean = [kw.replace('"', "").strip() for kw in core_topics]
-    terms = [f'all:"{kw}"' if " " in kw else f"all:{kw}" for kw in clean if kw]
-    return " OR ".join(terms)
+    # 약어가 있는 말은 약어로도 찾는다(2026-12-23) — "VLA" 만 쓴 논문이 한 달에 15편씩 검색에서 빠졌다.
+    return _or_query(_arxiv_names(core_topics))
+
+
+def _arxiv_names(core_topics: list[str]) -> list[str]:
+    clean = (name.replace('"', "").strip() for kw in searchable(core_topics) for name in profile_scoring.notations(kw))
+    return list(dict.fromkeys(name for name in clean if name))
+
+
+def _or_query(names: list[str]) -> str:
+    return " OR ".join(f'all:"{kw}"' if " " in kw else f"all:{kw}" for kw in names)
 
 
 # arXiv 질의 하나에 넣는 키워드 상한. 2026-09-16 실측: 키워드 47개를 OR 로 묶은 질의 하나는 응답에 36초가 걸리고 503·500·
@@ -60,12 +73,12 @@ def _first_line(error: BaseException, limit: int) -> str:
 def _arxiv_queries_from_core_topics(core_topics: list[str], per_query: int = ARXIV_TERMS_PER_QUERY) -> list[str]:
     """core_topics 를 per_query 개 이하씩 **고르게** 갈라 질의 목록으로. 20개 이하면 종전처럼 하나다.
     고르게 가르는 이유: 47개를 20·20·7 로 자르면 앞 둘은 여전히 무겁다 — 16·16·15 가 낫다."""
-    topics = [t for t in core_topics if t and t.strip()]
+    topics = _arxiv_names(core_topics)      # 약어까지 편 **뒤에** 가른다 — 먼저 가르면 상한을 넘는 질의가 생긴다(2026-12-23 Codex 검토)
     if not topics:
         return []
     n_chunks = max(1, -(-len(topics) // max(1, per_query)))
     size = -(-len(topics) // n_chunks)
-    return [_arxiv_query_from_core_topics(topics[i:i + size]) for i in range(0, len(topics), size)]
+    return [_or_query(topics[i:i + size]) for i in range(0, len(topics), size)]
 
 
 async def _search_arxiv_chunked(client: httpx.AsyncClient, queries: list[str], since: datetime,
@@ -124,7 +137,8 @@ async def scan_profile(
     profile = research_profile.get_profile(db_path, profile_id)
     if profile is None:
         raise ValueError(f"프로필 '{profile_id}' 없음 — research_profile.create_profile로 먼저 만들 것")
-    if not profile["core_topics"]:
+    topics = searchable(profile["core_topics"])
+    if not topics:
         raise ValueError(f"프로필 '{profile_id}'에 core_topics가 없음 — 검색어를 만들 수 없음")
 
     # 키워드가 바뀌었으면 델타 커서를 이어받으면 안 된다(§8-21) — 지문을
@@ -136,43 +150,30 @@ async def scan_profile(
     # S2 는 시드만 던지니 시드 지문이다. 하나로 합쳐 두면 **시드를 바꿔도
     # S2 커서가 리셋되지 않아 새 시드가 과거를 영영 못 본다** — §8-21 이
     # core 에서 막았던 사고가 시드에서 그대로 재발한다.
-    signature = research_profile.topic_signature(profile["core_topics"])
+    #
+    # 묶음 키워드("VLA + pruning")는 arXiv 지문에서 뺀다(2026-12-23) — 질의에 안 들어가므로, 넣고 빼도 과거를 다시 볼 까닭이 없다. 채점 기준이
+    # 바뀐 것은 관측 행의 core_signature(전체 목록 지문)가 가른다.
+    signature = research_profile.topic_signature(topics)
 
-    # **두 소스 중 더 뒤처진 쪽에 창을 맞춘다**(2026-09-08, §8-76).
-    #
-    # 그전에는 `next_since(db, pid, signature=...)` 하나였고 `source` 기본값이
-    # "arxiv" 라, **S2 가 partial·failed 로 끝나도 창은 arXiv 기준으로 전진했다.**
-    # S2 가 못 본 구간이 어디에도 남지 않는다. 지금까지는 5일 안전 창
-    # (REINDEX_SAFETY_DAYS)이 최근 구간을 다시 훑어 우연히 덮어 줬을 뿐이고,
-    # S2 장애가 5일보다 길어지면 그 구간의 논문은 실제로 사라진다.
-    #
-    # 비용을 먼저 쟀다(2026-09-08, 과거 search_runs 재생): S2 이력이 있는
-    # 구간에서 실제 창 증가는 2회·최대 +8.2시간이었다. **다만 이 값은 S2 이력이
-    # 있는 경우만 잰 것이다**(외부 검토 지적) — 이력이 없으면 next_since 가
-    # 7일 규칙으로 떨어져 더 길어질 수 있다. 자세한 것은 PROGRESS §8-78.
-    #
-    # min 을 쓰는 이유: 커서는 "여기까지는 봤다"는 뜻이므로 **덜 본 쪽**을
-    # 따라가야 못 본 구간이 안 생긴다.
-    #
-    # **다만 이번 실행에서 실제로 질의할 소스만 센다**(2026-09-08, §8-78 ①).
-    # S2 커서를 무조건 합치면, 가중치를 낮춰 S2 를 끄거나 키워드가 비어
-    # 건너뛰는 프로필에서 **옛 S2 커서가 영원히 남아 arXiv 창을 끈다** —
-    # 그 소스는 앞으로 갱신되지 않으므로 커서가 늙기만 한다. 검토의 재현에서
-    # 30일 전 S2 이력이 정상 arXiv 창을 30일로 늘렸다.
+    # **창은 소스마다 따로 정한다**(2026-12-23, §298 — `research_profile.search_start`). 2026-09-08(§8-76)부터 석 달은 두 소스 중 뒤처진 쪽에 함께
+    # 맞췄다. S2 가 못 본 구간을 잃지 않으려는 것이었는데, S2 는 예산 300초를 거의 매일 다 써 partial 이라 arXiv 까지 옛 날짜에 묶였다(에이전트 69일).
+    # 이제 arXiv 는 자기 이력만 이어받고 14일에서 멈추고, S2 는 늘 최근 21일을 본다.
     s2_keywords = s2_delta.keywords_for_s2(profile)
     s2_signature = research_profile.topic_signature(s2_keywords)
+    s2_keywords = s2_delta.longest_waiting_first(s2_keywords, research_profile.seeds_last_tried(db_path, profile_id))
     # **스캔 단위 실행 기록**(2026-09-11, B단계 §6.1). search_runs 는 출처마다
     # 행 하나라 "이 스캔"을 가리키는 ID 가 없었다. 프로필 스냅샷·정책 버전을
     # 여기 박아 두면 지문만으로 복원 못 하는 가중치·제외어·K 까지 남는다.
     scan_id = research_profile.begin_scan(db_path, profile_id, profile)
     s2_run_id = None
     signatures = {"arxiv": signature, "s2": s2_signature}
-    sources = ["arxiv"] + (["s2"] if s2_keywords else [])
-    since = min(
-        research_profile.next_since(db_path, profile_id, src, signature=signatures[src])
-        for src in sources
-    )
-    queries = _arxiv_queries_from_core_topics(profile["core_topics"])
+    arxiv_since, given_up = research_profile.search_start(db_path, profile_id, "arxiv", signature)
+    s2_since, _ = research_profile.search_start(db_path, profile_id, "s2")
+    since = min(arxiv_since, s2_since) if s2_keywords else arxiv_since     # 이 스캔이 본 전체 창 — 후보 기록·결과 표기용
+    note = (f"끝까지 못 받은 {given_up.date()}~{arxiv_since.date()} 는 더 쫓지 않음(최대 {research_profile.ARXIV_MAX_LOOKBACK_DAYS}일)" if given_up else None)
+    if note:
+        print(f"  [arXiv] {note}")
+    queries = _arxiv_queries_from_core_topics(topics)
     query = " ‖ ".join(queries)          # search_runs.query 에 남기는 표기 — 질의가 여러 개면 ‖ 로 잇는다
 
     # **한 소스가 죽어도 그날을 통째로 버리지 않는다**(2026-09-06 에 실제로
@@ -189,11 +190,11 @@ async def scan_profile(
     until = datetime.now(timezone.utc)
     arxiv_error: str | None = None
     try:
-        result = await _search_arxiv_chunked(client, queries, since, page_size or ARXIV_PAGE_SIZE, max_pages)
+        result = await _search_arxiv_chunked(client, queries, arxiv_since, page_size or ARXIV_PAGE_SIZE, max_pages)
     except Exception as e:  # noqa: BLE001 — 실패도 search_runs 에 남기고 계속 간다
         arxiv_error = f"{type(e).__name__}: {_first_line(e, 200)}"
         arxiv_run_id = research_profile.record_run(
-            db_path, profile_id, "arxiv", query, since, until,
+            db_path, profile_id, "arxiv", query, arxiv_since, until,
             "failed", 0, error_detail=str(e), signature=signature,
         )
         if ARXIV_DEFER.get():
@@ -207,12 +208,12 @@ async def scan_profile(
         arxiv_status = result["status"]
         until = datetime.fromisoformat(result["until"])
         arxiv_run_id = research_profile.record_run(
-            db_path, profile_id, "arxiv", result["query"], since, until,
+            db_path, profile_id, "arxiv", result["query"], arxiv_since, until,
             arxiv_status, len(arxiv_papers), signature=signature,
-            error_detail=(" / ".join(result["chunk_errors"]) or None),
+            error_detail=(" / ".join([*result["chunk_errors"], *([note] if note else [])]) or None),
         )
         if result["chunks"] > 1:
-            print(f"  [arXiv] 질의 {result['chunks']}개(키워드 {len(profile['core_topics'])}개) → {len(arxiv_papers)}편 ({arxiv_status})"
+            print(f"  [arXiv] 질의 {result['chunks']}개(키워드 {len(topics)}개) → {len(arxiv_papers)}편 ({arxiv_status})"
                   + (f" — 실패한 질의 {len(result['chunk_errors'])}개: " + " / ".join(result["chunk_errors"]) if result["chunk_errors"] else ""))
 
     # ── 두 번째 소스: Semantic Scholar (2026-09-02)
@@ -235,12 +236,12 @@ async def scan_profile(
     if s2_keywords:
         try:
             s2_result = await s2_delta.find_new_papers_since(
-                client, s2_keywords, since, until,
+                client, s2_keywords, s2_since, until,
             )
         except Exception as e:  # noqa: BLE001 — arXiv 쪽과 대칭이어야 한다
             s2_status = "failed"
             s2_run_id = research_profile.record_run(
-                db_path, profile_id, "s2", f"S2 keywords×{len(s2_keywords)}", since, until,
+                db_path, profile_id, "s2", f"S2 keywords×{len(s2_keywords)}", s2_since, until,
                 "failed", 0, error_detail=str(e), signature=s2_signature,
             )
             print(f"  [경고] S2 검색 실패 — arXiv 만으로 이어간다: "
@@ -249,7 +250,7 @@ async def scan_profile(
             s2_papers = s2_result["papers"]
             s2_status = s2_result["status"]
             s2_run_id = research_profile.record_run(
-                db_path, profile_id, "s2", s2_result["query"], since, until,
+                db_path, profile_id, "s2", s2_result["query"], s2_since, until,
                 s2_status, len(s2_papers), signature=s2_signature,
             )
             print(f"  [S2] 키워드 {len(s2_keywords)}개 → {len(s2_papers)}편 "
@@ -415,7 +416,7 @@ async def scan_profile(
                 obs.append(row)
         n = research_profile.record_observations(
             db_path, scan_id, profile_id, obs,
-            core_signature=signature, seed_signature=s2_signature)
+            core_signature=research_profile.topic_signature(profile["core_topics"]), seed_signature=s2_signature)
         research_profile.finish_scan(
             db_path, scan_id, arxiv_run_id=arxiv_run_id, s2_run_id=s2_run_id,
             seed_attempts=(s2_result or {}).get("per_keyword") if s2_keywords else [],

@@ -250,7 +250,12 @@ def _verify_grounded(norm: str, source_text: str, sentence_id: int) -> tuple[boo
     """인용된 [S번호] 문장(과 인접 1문장) 안에서만 숫자를 찾는다.
     returns (found, cited_text) — cited_text 는 실제로 조회한 원문(디버깅·검토용),
     번호가 범위 밖이면(지어낸 번호일 가능성) None 과 함께 실패로 처리한다."""
-    window_text = sentence_grounding.sentence_lookup(source_text, sentence_id, window=_GROUNDING_WINDOW)
+    window_text = sentence_grounding.sentence_lookup(source_text, sentence_id, window=0)
+    # 표의 한 행(2026-12-22 `arxiv_text`)은 경계가 정확하다 — 이웃 행까지 보면 다음 행의 같은 열 값이 통과한다(Codex 검토 2026-12-23 재현:
+    # CHARM 표 3 의 VoxPoser 행을 인용하고 CoPa 행의 22.0 을 써도 통과). 글 문장만 세그멘테이션 오차를 흡수하려 이웃 1문장을 본다.
+    # 같은 행의 다른 열 값은 여전히 통과한다 — 열까지 가리려면 요약이 열 이름을 함께 내야 한다(미구현).
+    if window_text is not None and not sentence_grounding.is_table_row(window_text):
+        window_text = sentence_grounding.sentence_lookup(source_text, sentence_id, window=_GROUNDING_WINDOW)
     if window_text is None:
         return False, None
     found = _number_in_text(norm, window_text.replace(",", ""))

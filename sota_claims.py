@@ -93,7 +93,7 @@ def extract(text: str) -> list[dict]:
     out: list[dict] = []
     seen_bench: set[tuple[str, ...]] = set()
     for i, sent in enumerate(sentence_grounding.segment_sentences(text), start=1):
-        if len(sent) > 600 or not is_own_claim(sent):
+        if len(sent) > 600 or sentence_grounding.is_table_row(sent) or not is_own_claim(sent):
             continue
         bench = tuple(_benchmarks(sent))
         if bench in seen_bench and bench:

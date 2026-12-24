@@ -94,6 +94,7 @@ def test_spans_math_caption_and_missing() -> None:
                  'Table <b>1</b>: A&nbsp;&amp; B <math alttext="x"><mi>ignored</mi></math>')
     table, = at.parse_tables(html)
     assert table == {'id': 'T1', 'caption': 'Table 1: A & B x', 'header_rows': 2, 'group_rows': [],   # 빈 병합 칸 행은 구획 머리 후보가 아니다
+                     'reheads': [], 'lead_block': False,
                      'grid': [['Method', 'Bench', 'Bench'], ['Method', 'DS ↑', 'SR'],
                               ['P3-SAM', '87.2±0.3', 'N/A'], ['P3-SAM', '', '−3.1%'],
                               ['Other model', '', '']]}
@@ -106,6 +107,8 @@ def test_spans_math_caption_and_missing() -> None:
     ('87.2', 87.2), ('87.2±0.3', 87.2), ('87.2 (+1.3)', 87.2), ('87.2%', 87.2),
     ('−3.1', -3.1), ('N/A', None), ('-', None), ('', None), ('—', None),
     ('accuracy: 12.5', 12.5), ('ResNet50', None), ('1e-3', .001), ('.5', .5), ('1e999', None),
+    # 천 단위 쉼표 — 1,000 을 1.0 으로 읽어 관측 DB 에 29건이 들어갔다(2026-12-23). 세 자리 묶음이 아닌 쉼표는 나열이다.
+    ('1,000', 1000), ('-2,866.5 ± 12.1', -2866.5), ('1{,}540', 1540), ('1\\,540', 1540), ('12,5', 12), ('48, 100', 48), ('1,0000', 1), ('1,234,567', 1234567), ('0.123,456', .123),
 ])
 def test_number(text: str, value: float | None) -> None:
     """첫 수치 대신 오차·개선량을 택하거나 결측·모델명·무한대를 수치화하면 실패한다."""
@@ -275,3 +278,122 @@ def test_class_rowspan_zero_and_expanded_limit(monkeypatch):
     assert at.parse_tables(page)[0]['grid'] == [['A', '1'], ['A', '2'], ['B', '']]
     monkeypatch.setattr(at, 'MAX_CELLS', 5)
     assert at.parse_tables(page) == []
+
+
+def _line(*texts: str, rule: bool = False) -> str:
+    """한 행. "글*3" 은 세 칸을 합친 칸, rule 은 위에 줄이 있는 행(LaTeXML 의 \\hline)."""
+    cells = []
+    for text in texts:
+        name, _, span = text.partition('*')
+        cells.append(f'<td class="ltx_td{" ltx_border_t" if rule else ""}"{f" colspan={span}" if span else ""}>{name}</td>'.replace('colspan=' + span, f'colspan="{span}"') if span
+                     else f'<td class="ltx_td{" ltx_border_t" if rule else ""}">{name}</td>')
+    return '<tr>' + ''.join(cells) + '</tr>'
+
+
+WRAPPED = _html(
+    _line('Method', 'ashtray', 'bag', 'bottle') + _line('PatchCore', '59.7', '57.4', '65.4', rule=True) + _line('Ours', '98.9', '97.9', '99.5')
+    + _line('Method', 'headset', 'phone', 'Mean', rule=True) + _line('PatchCore', '46.4', '48.8', '58.0', rule=True) + _line('Ours', '99.0', '98.3', '97.2'))
+
+
+def test_wrapped_table_uses_the_nearest_header() -> None:
+    """긴 표를 접어 머리를 다시 쓰면 뒤 행은 그 머리로 읽는다 — 맨 위 머리로 읽으면 Mean 97.2 가 bottle 값이 된다(2612.34086 표 2)."""
+    table = at.parse_tables(WRAPPED)[0]
+    assert (table['header_rows'], table['reheads']) == (1, [3])
+    cells = {(c['row_label'], c['column_path'][0]): c['value'] for c in at.find_cells(table, lambda _: True, lambda _: True)}
+    assert cells['Ours', 'bottle'] == 99.5 and cells['Ours', 'Mean'] == 97.2 and cells['PatchCore', 'headset'] == 46.4
+    assert len(cells) == 12                                   # 다시 나온 머리 행 자체는 값 행이 아니다
+    assert at.column_path(table, 3) == ['bottle'] and at.column_path(table, 3, 5) == ['Mean']
+
+
+def test_blocks_with_their_own_columns_and_a_leading_block_name() -> None:
+    """구획마다 열이 다르면 구획의 머리를 쓴다. 맨 위 전폭 제목은 아래 전폭 제목과 짝이면 열 이름이 아니다(2612.34207 표 2: Rearrangement 값이 Spatial 로)."""
+    table = at.parse_tables(_html(
+        _line('Fixed View*4', rule=True) + _line('LIBERO-HVP', 'Spatial', 'Object', 'All 40', rule=True)
+        + _line('pi', '68.00', '74.25', '62.55', rule=True) + _line('GR00T', '29.25', '34.75', '38.11')
+        + _line('GR1-HVP', 'Rearrangement*2', 'All 24', rule=True) + _line('pi', '26.85*2', '26.74', rule=True) + _line('GR00T', '7.87*2', '6.60')
+        + _line('View Search*4', rule=True) + _line('LIBERO-HVP', 'Spatial', 'Object', 'All 40', rule=True)
+        + _line('pi', '90.50', '95.75', '87.41', rule=True) + _line('GR00T', '79.42', '86.25', '82.19')
+        + _line('GR1-HVP', 'Rearrangement*2', 'All 24', rule=True) + _line('pi', '39.51*2', '35.94', rule=True) + _line('GR00T', '13.35*2', '11.57')))[0]
+    assert (table['header_rows'], table['reheads'], table['lead_block']) == (2, [4, 8, 11], True)
+    assert [at.column_path(table, 1, r) for r in (2, 5, 9, 12)] == [['Spatial'], ['Rearrangement'], ['Spatial'], ['Rearrangement']]
+    assert at.column_path(table, 3, 13) == ['All 24']
+
+
+def test_new_header_without_shared_names_keeps_the_common_title() -> None:
+    """부분 표를 이어 붙인 표 — 열 이름이 하나도 안 겹쳐도 줄로 갈린 글자 행은 머리다. 값 열 전체의 제목("Metrics")은 이어받는다(2612.31859 표 9)."""
+    table = at.parse_tables(_html(
+        _line('Variant', 'Metrics*2') + _line('(a) RGB', 'P-AP', 'P-F1', rule=True) + _line('Single layer', '70.3', '66.2', rule=True) + _line('Multi-layer', '74.0', '70.0')
+        + _line('(b) RGB-D', 'I-AUROC', 'P-PRO', rule=True) + _line('RGB only', '93.88', '65.81', rule=True) + _line('RGB+normal', '95.22', '59.47')))[0]
+    assert (table['header_rows'], table['reheads']) == (2, [4])
+    assert at.column_path(table, 1, 3) == ['Metrics', 'P-AP'] and at.column_path(table, 1, 5) == ['Metrics', 'I-AUROC']
+
+
+@pytest.mark.parametrize('rows', [
+    # 줄이 없는 설정 행 — "Full | LoRA" 를 머리로 보면 아래 학습률이 "Full" 열이 된다(2612.30045 표 10).
+    _line('Setting', 'LIBERO', 'Real', rule=True) + _line('Steps', '30', '50', rule=True) + _line('Action-expert tuning', 'Full', 'LoRA')
+    + _line('Batch', '32', '16') + _line('Epochs', '10', '20'),
+    # 세로로 합친 묶음 이름의 첫 행 — 아래 행도 같은 묶음이다(2612.30095 표 2).
+    _line('Part', 'Item', 'Value', rule=True) + _line('Data', 'Size', '512', rule=True)
+    + '<tr><td class="ltx_td ltx_border_t" rowspan="2">Encoder</td><td class="ltx_td ltx_border_t">Backbone</td><td class="ltx_td ltx_border_t">ViT</td></tr>'
+    + _line('Layers', '12') + _line('Head', 'Width', '256', rule=True),
+    # 값이 결측뿐인 방법 행.
+    _line('Method', 'A', 'B', rule=True) + _line('Foo', '1.0', '2.0', rule=True) + _line('Bar', 'OOM', 'N/A', rule=True) + _line('Baz', '3.0', '4.0', rule=True),
+    # 행마다 줄이 있는 표에서 앞 머리와 겹치는 이름이 없는 글자 행 — 머리인지 상태어인지 모른다.
+    _line('Method', 'A', 'B', rule=True) + _line('Foo', '1.0', '2.0', rule=True) + _line('Bar', 'fail', 'timeout', rule=True) + _line('Baz', '3.0', '4.0', rule=True),
+])
+def test_text_rows_that_are_not_headers(rows: str) -> None:
+    """글자 행을 머리로 잘못 보면 그 아래 값 전부의 열 이름이 틀어진다."""
+    table = at.parse_tables(_html(rows))[0]
+    assert table['reheads'] == []
+
+
+def test_error_bars_in_braces() -> None:
+    r"""`\mathbf{95{\pm}7}` 처럼 안쪽 묶음이 있어도 값과 오차를 읽는다."""
+    assert at.math_number_text(r'\mathbf{95{\pm}7}') == '95 ± 7'
+
+
+def test_column_names_that_start_with_a_number() -> None:
+    """"1-shot"·"95% CI" 는 열 이름이다 — 수치로 보면 머리가 0행이 되어 표 전체가 열 이름을 잃는다(2612.35470 의 few-shot 표, 2612.34037 표 1)."""
+    table = at.parse_tables(_html(_line('Method', '1-shot', '2-shot', 'All-shot', rule=True) + _line('Ours', '61.4', '62.8', '64.4', rule=True)))[0]
+    assert table['header_rows'] == 1 and at.column_path(table, 1) == ['1-shot']
+    # 두 단 머리 — 첫 칸이 비고 아래가 글자뿐이면 줄이 없어도 머리다. 둘째 단의 첫 칸은 위와 합쳐져 있다.
+    table = at.parse_tables(_html(_line('', 'All 40 tasks*2', '12 held-out tasks*2') + _line('Offset', 'Stay', 'Homing', 'Coverage', 'Home')
+                                  + _line('-15', '30/11', '40/8', '5/4', '9/4', rule=True)))[0]
+    assert at.column_path(table, 3) == ['12 held-out tasks', 'Coverage']
+    table = at.parse_tables(_html('<tr><td rowspan="2">Method</td><td colspan="2">MVTec</td></tr>' + _line('0 ref.', '1 ref.') + _line('Ours', '20.1', '60.6', rule=True)))[0]
+    assert at.column_path(table, 2) == ['MVTec', '1 ref.']
+
+
+@pytest.mark.parametrize('rows', [
+    _line('Latency', '30 ms', '40 ms') + _line('Memory', '12 GB', '16 GB'),                                              # 줄이 없는 값 행
+    _line('Method', 'A', 'B', rule=True) + _line('Latency', '30 ms', '40 ms', rule=True) + _line('Ours', '1.0', '2.0', rule=True),  # 첫 칸에 이름이 있다
+    _line('tau', '0.25', '0.5', rule=True) + _line('0.65', '21.4', '21.5', rule=True),                                   # 숫자뿐인 머리 — 이름인지 값인지 모른다
+    _line('Batch', '32 per GPU', rule=True) + _line('Epochs', '10', rule=True),                                          # 두 칸짜리 설정 표
+])
+def test_value_rows_do_not_become_headers(rows: str) -> None:
+    table = at.parse_tables(_html(rows))[0]
+    assert table['header_rows'] == (1 if 'Method' in rows else 0)
+
+
+def test_numbers_inside_names_are_not_values() -> None:
+    """행 이름 속 숫자를 값으로 읽으면 첫 칸 머리가 벤치마크 이름인 표에서 "pi 0.5" 가 성공률 0.5 가 된다(2612.34207 표 2)."""
+    table = at.parse_tables(_html(_line('LIBERO', 'Backbone', 'Spatial', rule=True) + _line(r'\pi_{0.5} + UGVS (Ours)', 'DINOv2-G 1.1B', '90.5', rule=True)
+                                  + _line('Ours', 'ViT', 'accuracy: 12.5')))[0]
+    assert [(c['row'], c['col'], c['value']) for c in at.find_cells(table, lambda _: True, lambda _: True)] == [(1, 2, 90.5)]
+
+
+def test_two_column_table_can_change_its_metric_midway() -> None:
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: 열이 둘뿐인 표에서 되풀이된 머리("Method | RMSE")를 못 알아봐 RMSE 2.1 이 Accuracy 로 읽히거나,
+    첫 칸이 머리와 다른 글자 행까지 머리로 보면 실패한다(2026-12-23 Codex 검토)."""
+    rows = lambda name: (_line('Method', 'Accuracy', rule=True) + _line('Base', '85') + _line(name, 'RMSE', rule=True) + _line('Ours', '2.1') + _line('Ours+', '1.9'))
+    table, = at.parse_tables(_html(rows('Method')))
+    assert table["reheads"] == [2]
+    table, = at.parse_tables(_html(rows('Setting')))
+    assert not table.get("reheads")
+
+
+def test_run_status_row_is_not_a_header() -> None:
+    """이 테스트가 무엇을 망가뜨리면 실패하는가: "Failed | OOM | Timeout" 행을 머리로 보아 아래 방법의 정확도 90 이 OOM 열에 붙으면 실패한다."""
+    table, = at.parse_tables(_html(_line('Method', 'Accuracy', 'F1', rule=True) + _line('Base', '80', '81') + _line('Failed', 'OOM', 'Timeout', rule=True)
+                                   + _line('Ours', '90', '91')))
+    assert not table.get("reheads")

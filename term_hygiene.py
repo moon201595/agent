@@ -186,9 +186,23 @@ def token_sequence_contains(container: str | list[str] | tuple[str, ...],
                                for i in range(len(outer) - len(inner) + 1))
 
 
+@lru_cache(maxsize=64)
+def _known_index(known: frozenset[str]) -> tuple[frozenset[tuple[str, ...]], dict[str, tuple[tuple[str, ...], ...]]]:
+    """아는 말 묶음 → (그 안의 연속 토큰열 전부, 첫 토큰별 아는 말). 후보 수만 번에 아는 말 수를 곱해 비교하던 것이
+    주간 브리프 시간의 60% 였다(2026-12-23 실측 — vision 187초 중 113초)."""
+    inside: set[tuple[str, ...]] = set()
+    first: dict[str, list[tuple[str, ...]]] = {}
+    for tokens in {_tokens(k) for k in known} - {()}:
+        inside.update(tokens[i:j] for i in range(len(tokens)) for j in range(i + 1, len(tokens) + 1))
+        first.setdefault(tokens[0], []).append(tokens)
+    return frozenset(inside), {k: tuple(v) for k, v in first.items()}
+
+
 def overlaps_known(term: str, known: set[str]) -> bool:
     """후보와 아는 말의 양방향 토큰열 포함을 판정한다(2026-09-14 외부 검토)."""
-    return any(token_sequence_contains(term, k) or token_sequence_contains(k, term) for k in known)
+    inside, first = _known_index(frozenset(known))
+    tokens = _tokens(term)
+    return tokens in inside or any(tokens[i:i + len(k)] == k for i, t in enumerate(tokens) for k in first.get(t, ()))
 
 
 def ngrams(text: str, n: int | None = None, diag: Counter | None = None) -> Iterator[str]:

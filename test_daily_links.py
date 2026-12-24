@@ -24,6 +24,7 @@ def _world(tmp_path):
                   ("2026-10-12T20:00:00+00:00", "surgical", "exclude", "added", "user"),           # 제외어는 검색어가 아니다
                   ("2026-10-12T20:00:00+00:00", "world action model", "core", "added", "user"),
                   ("2026-10-13T01:00:00+00:00", "world action model", "core", "removed", "user"),  # 더했다 지운 것
+                  ("2026-10-12T20:00:00+00:00", "VLA + pruning", "core", "added", "user"),        # 묶음은 검색어가 아니라 순위 기준이다
                   ("2026-10-01T20:00:00+00:00", "old term", "core", "added", "agent")]               # 7일 밖
         for i, (at, kw, kind, change, origin) in enumerate(events):
             con.execute("INSERT INTO profile_keyword_events VALUES (?,?,?,?,?,?,?,?)", (i, "p", 1, at, kw, kind, change, origin))
@@ -35,11 +36,11 @@ def _world(tmp_path):
 
 
 def test_only_real_overlaps_this_week_are_reported(tmp_path):
-    """무엇을 망가뜨리면 실패하는가: 7일 밖·지워진·제외어 키워드를 "최근 7일 안에 더해진 검색어"로 세거나, 오늘 핵심 논문이 안 걸린 변화를 싣거나,
+    """무엇을 망가뜨리면 실패하는가: 7일 밖·지워진·제외어·묶음 키워드를 "최근 7일 안에 더해진 검색어"로 세거나, 오늘 핵심 논문이 안 걸린 변화를 싣거나,
     추적 연구축을 오늘 후보(제목·초록 — 관측 abstract 가 없으면 검색 후보 abstract)에서 못 세거나, 겹침이 없는데 절을 만들면 실패한다."""
     db = _world(tmp_path)
     assert daily_links.added_keywords(db, "p", NOW) == [{"keyword": "agent harness", "kind": "core", "origin": "주간 관리"}]
-    papers = [{"title": "Harness paper", "_score": {"core_hits": ["Agent Harness", "agentic AI"]}},
+    papers = [{"title": "Harness paper", "_score": {"core_hits": ["Agent Harness", "agentic AI", "VLA + pruning"]}},
               {"title": "Visual anomaly reasoning X", "abstract": "", "_score": {"core_hits": ["defect detection"]}}]
     got = daily_links.collect(db, "p", "s1", papers, NOW, ["visual anomaly reasoning", "never seen term"])
     assert got == {"added": [{"keyword": "agent harness", "origin": "주간 관리", "cards": 1}],
