@@ -1,0 +1,355 @@
+{
+  "title": "연구동향 모니터링 에이전트",
+  "role": "근무일 아침마다 새 논문을 찾아 읽고 메일로 보내며, 받은 반응으로 검색 기준을 고치는 에이전트",
+  "as_of": "2026-12-23",
+  "accent": "#15803d",
+  "stats": [
+    {
+      "value": "3개",
+      "label": "근무일마다 보내는 분야"
+    },
+    {
+      "value": "980편",
+      "label": "읽고 저장한 논문"
+    },
+    {
+      "value": "2,399건",
+      "label": "자동 시험 통과 (12월 22일)"
+    },
+    {
+      "value": "운영 중",
+      "label": "오늘 아침 실행 정상 종료",
+      "tone": "ok"
+    }
+  ],
+  "legend": [
+    {
+      "kind": "backend",
+      "label": "실제 운영 중",
+      "note": "근무일 아침마다 실제로 실행"
+    },
+    {
+      "kind": "external",
+      "label": "바깥 시스템 · 사람",
+      "note": "에이전트 밖"
+    }
+  ],
+  "gist": [
+    {
+      "title": "되는 것",
+      "tone": "ok",
+      "items": [
+        "검색 → 선별 → 전문 읽기 → 요약 → 메일까지 사람 없이 실행",
+        "좋아요 · 관심 밖 반응으로 키워드 중요도 자동 조정",
+        "모든 자동 변경은 이전 상태로 되돌리기 가능"
+      ]
+    },
+    {
+      "title": "확인한 범위",
+      "tone": "info",
+      "items": [
+        "세 분야(에이전트 · 로봇 · 비전)를 근무일마다 실제로 발송 중",
+        "요약 속 숫자는 원문과 자동 대조",
+        "논문 코드는 격리 환경에서 실행 여부까지 확인"
+      ]
+    },
+    {
+      "title": "아직 안 된 것",
+      "tone": "warn",
+      "items": [
+        "요약의 뜻이 맞는지까지 확인하는 검증",
+        "논문이 주장한 성능의 재현",
+        "외부 사이트 접속 제한이 잦은 날의 검색 누락"
+      ]
+    }
+  ],
+  "blocks": [
+    {
+      "id": "b1",
+      "no": 1,
+      "title": "관심 분야 프로필",
+      "kind": "backend",
+      "steps": [
+        "입력"
+      ],
+      "items": [
+        "분야 3개 근무일마다 발송 (에이전트 · 로봇 · 비전)",
+        "분야별 키워드와 중요도, 검색어, 제외어 관리",
+        "모든 변경을 번호 붙은 판으로 저장, 이전 판으로 되돌리기",
+        "사용자가 정한 처음 키워드는 자동 삭제 금지"
+      ],
+      "modules": [
+        "research_profile.py",
+        "research_hub.py"
+      ]
+    },
+    {
+      "id": "b2",
+      "no": 2,
+      "title": "새 논문 검색",
+      "kind": "backend",
+      "steps": [
+        "입력"
+      ],
+      "items": [
+        "arXiv와 Semantic Scholar에서 새 논문만 검색",
+        "키워드가 많으면 20개씩 나눠 질의",
+        "한 분야가 막히면 다른 분야를 먼저 처리한 뒤 재시도",
+        "쉬는 날에 나온 논문은 다음 근무일에 이어서 검색"
+      ],
+      "modules": [
+        "run_profile_scan.py",
+        "scan_search.py",
+        "s2_delta.py",
+        "work_calendar.py"
+      ]
+    },
+    {
+      "id": "b3",
+      "no": 3,
+      "title": "중복 제거 · 선별",
+      "kind": "backend",
+      "steps": [
+        "상황 정리"
+      ],
+      "items": [
+        "같은 논문 합치기, 이미 보낸 논문 제외",
+        "키워드 중요도 → 날짜 → 다루는 개념 수 순서로 정렬",
+        "LLM 미사용, 같은 입력이면 같은 순위"
+      ],
+      "modules": [
+        "selection.py",
+        "profile_scoring.py"
+      ]
+    },
+    {
+      "id": "b4",
+      "no": 4,
+      "title": "본문 확보",
+      "kind": "backend",
+      "steps": [
+        "입력"
+      ],
+      "items": [
+        "HTML · PDF 전문에서 문장과 표 추출",
+        "전문을 받지 못하면 초록으로 정리하고 그 사실을 표시",
+        "논문 속에 숨은 명령문이 의심되면 표시, 내용은 데이터로만 취급"
+      ],
+      "modules": [
+        "server.py",
+        "arxiv_tables.py",
+        "injection_scan.py"
+      ]
+    },
+    {
+      "id": "b5",
+      "no": 5,
+      "title": "요약 · 수치 검증",
+      "kind": "backend",
+      "steps": [
+        "판단",
+        "검사"
+      ],
+      "items": [
+        "전문을 나눠 읽고 문장 번호를 근거로 붙인 요약 (Gemini 우선, 실패하면 Groq)",
+        "요약 속 숫자를 원문의 그 문장과 자동 대조",
+        "표에서 성능 수치를 뽑되 조건이 다르면 우열 표시 안 함",
+        "뜻이 맞는지까지 확인하는 검증은 **없음**"
+      ],
+      "modules": [
+        "batch_summarize.py",
+        "summarize_engine.py",
+        "sentence_grounding.py",
+        "verify.py",
+        "performance_results.py",
+        "research_frontier.py"
+      ]
+    },
+    {
+      "id": "b6",
+      "no": 6,
+      "title": "동향 글 · 메일",
+      "kind": "backend",
+      "steps": [
+        "실행"
+      ],
+      "items": [
+        "같은 문제를 다루는 논문끼리 묶어 흐름으로 정리",
+        "모델은 구조만 제안, 제목 · 목록 · 검증은 Python이 담당",
+        "보내기 직전 링크 재검사, 같은 날 중복 발송 방지",
+        "중간 단계가 실패해도 아침 메일은 발송"
+      ],
+      "modules": [
+        "scan_deliver.py",
+        "trend_report.py",
+        "digest.py",
+        "email_delivery.py",
+        "link_policy.py",
+        "mail_ledger.py"
+      ]
+    },
+    {
+      "id": "b7",
+      "no": 7,
+      "title": "반응 수집 · 조정",
+      "kind": "backend",
+      "steps": [
+        "기록 · 되먹임"
+      ],
+      "items": [
+        "메일의 좋아요 · 관심 밖 버튼 반응 수집",
+        "매일 검색 전에 키워드 중요도를 조금씩 조정",
+        "이 단계는 Python만 사용"
+      ],
+      "modules": [
+        "feedback_links.py",
+        "feedback_weights.py"
+      ]
+    },
+    {
+      "id": "b8",
+      "no": 8,
+      "title": "주간 관리",
+      "kind": "backend",
+      "steps": [
+        "판단"
+      ],
+      "items": [
+        "매주 첫 근무일에 키워드 · 검색어 · 제외어 조정",
+        "Claude 제안 → Codex 판정 → Python 규칙 검사 뒤 적용",
+        "검색 밖에서 놓친 논문을 찾는 외부 정찰",
+        "실패하면 다음 근무일에 한 번 재시도"
+      ],
+      "modules": [
+        "agent_maintenance.py",
+        "external_scout.py",
+        "term_discovery.py",
+        "term_hygiene.py"
+      ]
+    },
+    {
+      "id": "b9",
+      "no": 9,
+      "title": "코드 탐색 · 재현",
+      "kind": "backend",
+      "steps": [
+        "실행"
+      ],
+      "items": [
+        "공식 코드 → 저자 코드 → 제3자 코드 → 비슷한 구현 순으로 탐색",
+        "네트워크를 막은 격리 환경에서 실행, 최대 3회 시도",
+        "실행 성공과 논문 성능 재현을 구분해 표시"
+      ],
+      "modules": [
+        "code_finder.py",
+        "code_ladder.py",
+        "docker_runner.py"
+      ]
+    },
+    {
+      "id": "b10",
+      "no": 10,
+      "title": "참고 자료 · 논문 리뷰",
+      "kind": "backend",
+      "steps": [
+        "실행"
+      ],
+      "items": [
+        "화 · 목 메일에 과제용 공개 코드 · 모델 · 데이터 추가",
+        "논문 한 편을 깊게 정리하는 리뷰 문서 작성 (요청할 때)",
+        "리뷰 자동 발송은 **보류**"
+      ],
+      "modules": [
+        "research_assets.py",
+        "research_assets_collect.py",
+        "base_review.py",
+        "base_review_hwp.py"
+      ]
+    },
+    {
+      "id": "b11",
+      "no": 11,
+      "title": "저장 · 운영 화면",
+      "kind": "backend",
+      "steps": [
+        "기록 · 되먹임"
+      ],
+      "items": [
+        "논문 · 요약 · 발송 기록 · 키워드 변경 이력 저장",
+        "운영 현황 · 논문 DB · 시스템 화면 세 쪽",
+        "화면에서 키워드 되돌리기 가능"
+      ],
+      "modules": [
+        "storage.py",
+        "ops_dashboard.py",
+        "review_app.py",
+        "db_retention.py"
+      ]
+    }
+  ],
+  "shared_modules": [],
+  "try": [
+    {
+      "what": "운영 화면 (http://localhost:8501)",
+      "cmd": ".venv/bin/streamlit run review_app.py"
+    },
+    {
+      "what": "주간 관리에 들어가는 자료만 보기 (모델 호출 없음)",
+      "cmd": ".venv/bin/python agent_maintenance.py --brief-only"
+    },
+    {
+      "what": "전체 시험",
+      "cmd": ".venv/bin/python -m pytest"
+    }
+  ],
+  "todo": [
+    {
+      "what": "요약의 뜻이 원문과 맞는지 확인하는 검증",
+      "wait": "사람이 확인한 정답 자료"
+    },
+    {
+      "what": "논문 리뷰의 자동 발송",
+      "wait": "리뷰 형식 확정"
+    },
+    {
+      "what": "Semantic Scholar 접속 제한이 잦은 문제",
+      "wait": "외부 사이트의 요청 한도"
+    }
+  ],
+  "findings": [
+    {
+      "state": "남음",
+      "level": "낮음",
+      "where": "docker_runner.py 335 · 338행",
+      "text": "Docker 정지 · 로그 명령에 시간 제한 없음, Docker가 멈추면 코드 재현 작업이 끝나지 않고 남을 수 있음"
+    },
+    {
+      "state": "남음",
+      "text": "쓰지 않는 import 52개 · 함수 후보 14개, 갈림길 140개짜리 함수 1개"
+    },
+    {
+      "state": "운영 문제",
+      "text": "Semantic Scholar 인용 수 일괄 조회가 11월 15일부터 실패, 메일 발송에는 영향 없음"
+    },
+    {
+      "state": "고치는 중",
+      "text": "검색 시작일이 두 달 전에 묶여 요청이 지나치게 많던 문제, 담당 작업에서 12월 23일 수정 (커밋 전)"
+    },
+    {
+      "state": "확인 못 함",
+      "text": "한 줄씩 읽은 검토는 아님, 자동 점검 도구와 의심 자리 확인까지"
+    }
+  ],
+  "more": [
+    {
+      "href": "../system_map.html",
+      "label": "상세 구조도",
+      "note": "단계별 상자"
+    },
+    {
+      "href": "../PROGRESS.md",
+      "label": "결정 · 측정 기록",
+      "note": "날짜별 전체 기록"
+    }
+  ]
+}

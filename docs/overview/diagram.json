@@ -1,0 +1,456 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "연구동향 모니터링 에이전트 — 구현 현황",
+    "output": "diagram.html",
+    "locale": "ko",
+    "quality_profile": "showcase",
+    "feedback_links": false,
+    "repository": {
+      "url": "https://github.com/moon201595/agent",
+      "revision": "d0f9eef027e5cdafc42ed5d790b99b140c873ea3",
+      "link_mode": "local-only"
+    },
+    "legend": {
+      "mode": "auto",
+      "entries": {
+        "backend": {
+          "label": "실제 운영 중"
+        },
+        "external": {
+          "label": "바깥 시스템 · 사람"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "source",
+      "type": "external",
+      "icon": "external",
+      "label": "논문 사이트",
+      "sublabel": "arXiv · Semantic Scholar",
+      "explanation": "새 논문의 제목 · 초록 · 본문을 받아 오는 공개 사이트. 접속 제한이나 오류가 잦아 한 곳이 실패해도 나머지로 계속 진행.",
+      "pos": [40, 40],
+      "size": [156, 66],
+      "tag": "공개 사이트"
+    },
+    {
+      "id": "b2",
+      "type": "backend",
+      "icon": "start",
+      "label": "2 새 논문 검색",
+      "sublabel": "관심 키워드로 새 논문만",
+      "tag": "운영 중",
+      "explanation": "근무일 아침마다 관심 분야별 키워드로 두 사이트에서 새 논문만 검색. 키워드가 많으면 20개씩 나눠 질의. 한 사이트가 막히면 다른 분야를 먼저 처리하고 마지막에 한 번 더 시도.",
+      "sources": [
+        {
+          "path": "scan_search.py",
+          "line": 118,
+          "end_line": 465,
+          "label": "분야별 검색 · 선별"
+        },
+        {
+          "path": "scan_search.py",
+          "line": 71,
+          "end_line": 103,
+          "label": "질의 나누기"
+        }
+      ],
+      "pos": [276, 40],
+      "size": [176, 66]
+    },
+    {
+      "id": "b3",
+      "type": "backend",
+      "icon": "decision",
+      "label": "3 중복 제거 · 선별",
+      "sublabel": "관심 순서대로 줄 세우기",
+      "tag": "운영 중",
+      "explanation": "같은 논문을 하나로 합치고, 키워드 중요도 · 날짜 · 다루는 개념 수 순서로 줄 세워 그날 읽을 논문을 선정. 이미 보낸 논문은 제외. LLM 미사용.",
+      "sources": [
+        {
+          "path": "selection.py",
+          "line": 70,
+          "end_line": 128,
+          "label": "중복 제거"
+        },
+        {
+          "path": "profile_scoring.py",
+          "line": 361,
+          "end_line": 381,
+          "label": "순위 규칙"
+        }
+      ],
+      "pos": [546, 40],
+      "size": [176, 66]
+    },
+    {
+      "id": "b4",
+      "type": "backend",
+      "icon": "database",
+      "label": "4 본문 확보",
+      "sublabel": "HTML · PDF 전문 + 표",
+      "tag": "운영 중",
+      "explanation": "선정한 논문의 전문을 받아 문장과 표로 정리. 받지 못하면 초록만으로 정리하고 그 사실을 표시. 논문 속에 숨은 명령문이 의심되면 표시하고, 논문 내용은 데이터로만 취급.",
+      "sources": [
+        {
+          "path": "server.py",
+          "line": 819,
+          "end_line": 936,
+          "label": "본문 받기"
+        },
+        {
+          "path": "injection_scan.py",
+          "line": 73,
+          "end_line": 93,
+          "label": "숨은 명령문 의심 표시"
+        }
+      ],
+      "pos": [816, 40],
+      "size": [176, 66]
+    },
+    {
+      "id": "b8",
+      "type": "backend",
+      "icon": "calendar",
+      "label": "8 주간 관리",
+      "sublabel": "제안 · 판정 · 적용 분리",
+      "tag": "운영 중",
+      "explanation": "한 주의 첫 근무일에 한 주 동안의 반응과 검색 결과를 모아 키워드를 조정. Claude가 제안하고 Codex가 판정하고 Python이 규칙을 검사한 뒤에만 적용. 검색 밖에서 놓친 논문을 찾는 외부 정찰도 포함. 사용자가 정한 처음 키워드는 자동으로 지우지 않음.",
+      "sources": [
+        {
+          "path": "agent_maintenance.py",
+          "line": 516,
+          "end_line": 710,
+          "label": "변경 규칙 검사"
+        },
+        {
+          "path": "external_scout.py",
+          "line": 1,
+          "end_line": 60,
+          "label": "외부 정찰"
+        }
+      ],
+      "pos": [40, 156],
+      "size": [156, 66]
+    },
+    {
+      "id": "b1",
+      "type": "backend",
+      "icon": "flag",
+      "label": "1 관심 분야 프로필",
+      "sublabel": "에이전트 · 로봇 · 비전",
+      "tag": "운영 중",
+      "explanation": "분야별 키워드와 중요도, 검색어, 제외어. 모든 변경은 번호가 붙은 판으로 남아 이전 판으로 되돌리기 가능.",
+      "sources": [
+        {
+          "path": "research_profile.py",
+          "line": 336,
+          "end_line": 426,
+          "label": "프로필 저장 · 판 관리"
+        }
+      ],
+      "pos": [276, 156],
+      "size": [176, 66]
+    },
+    {
+      "id": "b9",
+      "type": "backend",
+      "icon": "security",
+      "label": "9 코드 탐색 · 재현",
+      "sublabel": "격리된 환경에서 실행",
+      "tag": "운영 중",
+      "explanation": "논문의 공식 코드를 찾아 네트워크가 막힌 격리 환경에서 실행해 봄. 실행에 성공했다는 뜻이고 논문 성능을 재현했다는 뜻이 아님. 실패는 실패로 기록.",
+      "sources": [
+        {
+          "path": "docker_runner.py",
+          "line": 653,
+          "end_line": 764,
+          "label": "격리 실행 · 재시도"
+        }
+      ],
+      "pos": [546, 156],
+      "size": [176, 66]
+    },
+    {
+      "id": "b5",
+      "type": "backend",
+      "icon": "active",
+      "label": "5 요약 · 수치 검증",
+      "sublabel": "전문 요약 뒤 숫자 대조",
+      "tag": "운영 중",
+      "explanation": "전문을 나눠 읽고 문장 번호를 근거로 붙여 요약(Gemini 우선, 실패하면 Groq). 요약에 나온 숫자가 원문 그 문장에 실제로 있는지 Python이 대조. 뜻까지 맞는지 검증한 것은 아님.",
+      "sources": [
+        {
+          "path": "summarize_engine.py",
+          "line": 913,
+          "end_line": 950,
+          "label": "요약"
+        },
+        {
+          "path": "verify.py",
+          "line": 260,
+          "end_line": 317,
+          "label": "숫자 대조"
+        }
+      ],
+      "pos": [816, 156],
+      "size": [176, 66]
+    },
+    {
+      "id": "b7",
+      "type": "backend",
+      "icon": "success",
+      "label": "7 반응 수집 · 조정",
+      "sublabel": "좋아요 · 관심 밖 → 중요도",
+      "tag": "운영 중",
+      "explanation": "메일의 반응 버튼를 매일 아침 모아 키워드 중요도를 조금씩 올리거나 내림. 이 단계는 Python만 사용.",
+      "sources": [
+        {
+          "path": "feedback_links.py",
+          "line": 326,
+          "end_line": 341,
+          "label": "반응 모으기"
+        },
+        {
+          "path": "feedback_weights.py",
+          "line": 237,
+          "end_line": 350,
+          "label": "중요도 조정"
+        }
+      ],
+      "pos": [276, 286],
+      "size": [176, 66]
+    },
+    {
+      "id": "reader",
+      "type": "external",
+      "icon": "person",
+      "label": "메일 받는 사람",
+      "sublabel": "읽고 반응 버튼 누르기",
+      "explanation": "근무일 아침마다 분야별 메일을 받는 사람들. 논문마다 좋아요 · 관심 밖 버튼로 반응.",
+      "pos": [546, 286],
+      "size": [176, 66],
+      "tag": "근무일 아침"
+    },
+    {
+      "id": "b6",
+      "type": "backend",
+      "icon": "messagebus",
+      "label": "6 동향 글 · 메일",
+      "sublabel": "흐름 정리 뒤 발송",
+      "tag": "운영 중",
+      "explanation": "그날 논문을 같은 문제를 다루는 흐름으로 묶어 글로 정리하고 핵심 논문 카드와 함께 발송. 모델은 구조만 내고 제목 · 목록 · 검증은 Python이 담당. 보내기 직전에 모든 링크를 다시 검사하고 같은 날 두 번 보내지 않게 기록.",
+      "sources": [
+        {
+          "path": "trend_report.py",
+          "line": 414,
+          "end_line": 724,
+          "label": "동향 글 검증 · 작성"
+        },
+        {
+          "path": "email_delivery.py",
+          "line": 97,
+          "end_line": 145,
+          "label": "메일 발송"
+        },
+        {
+          "path": "link_policy.py",
+          "line": 439,
+          "end_line": 466,
+          "label": "링크 검사"
+        }
+      ],
+      "pos": [816, 286],
+      "size": [176, 66]
+    },
+    {
+      "id": "b10",
+      "type": "backend",
+      "icon": "briefcase",
+      "label": "10 참고 자료 · 논문 리뷰",
+      "sublabel": "화 · 목 자료 / 리뷰 문서",
+      "tag": "운영 중 · 리뷰는 요청할 때",
+      "explanation": "화 · 목에는 과제에 쓸 만한 공개 코드 · 모델 · 데이터를 골라 메일에 추가. 논문 한 편을 깊게 정리하는 리뷰 문서는 요청할 때만 작성하고 자동 발송은 보류.",
+      "sources": [
+        {
+          "path": "research_assets_collect.py",
+          "line": 985,
+          "end_line": 1005,
+          "label": "참고 자료 모으기"
+        },
+        {
+          "path": "research_assets.py",
+          "line": 173,
+          "end_line": 197,
+          "label": "메일에 넣을 자료 선정"
+        },
+        {
+          "path": "base_review.py",
+          "line": 1097,
+          "end_line": 1135,
+          "label": "논문 리뷰 작성"
+        }
+      ],
+      "pos": [546, 404],
+      "size": [176, 66]
+    },
+    {
+      "id": "b11",
+      "type": "backend",
+      "icon": "database",
+      "label": "11 저장 · 운영 화면",
+      "sublabel": "논문 DB · 발송 기록 · 현황",
+      "tag": "운영 중",
+      "explanation": "읽은 논문과 요약, 발송 기록, 키워드 변경 이력을 저장. 화면 세 쪽(운영 현황, 논문 DB, 시스템)에서 확인하고 키워드 되돌리기 가능.",
+      "sources": [
+        {
+          "path": "storage.py",
+          "line": 175,
+          "end_line": 195,
+          "label": "저장소"
+        },
+        {
+          "path": "ops_dashboard.py",
+          "line": 162,
+          "end_line": 185,
+          "label": "운영 현황 자료"
+        }
+      ],
+      "pos": [816, 404],
+      "size": [176, 66]
+    }
+  ],
+  "connections": [
+    {
+      "id": "c01",
+      "from": "source",
+      "to": "b2",
+      "label": "논문",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c02",
+      "from": "b1",
+      "to": "b2",
+      "label": "키워드",
+      "variant": "emphasis",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "c03",
+      "from": "b2",
+      "to": "b3",
+      "label": "후보 논문",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c04",
+      "from": "b3",
+      "to": "b4",
+      "label": "읽을 논문",
+      "variant": "emphasis"
+    },
+    {
+      "id": "c05",
+      "from": "b4",
+      "to": "b5",
+      "label": "본문 · 표",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c06",
+      "from": "b5",
+      "to": "b9",
+      "label": "코드 주소",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "c07",
+      "from": "b9",
+      "to": "b6",
+      "label": "실행 결과",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c08",
+      "from": "b5",
+      "to": "b6",
+      "label": "검증한 요약",
+      "variant": "emphasis",
+      "fromSide": "bottom",
+      "toSide": "top"
+    },
+    {
+      "id": "c09",
+      "from": "b6",
+      "to": "reader",
+      "label": "아침 메일",
+      "variant": "emphasis",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "c10",
+      "from": "reader",
+      "to": "b7",
+      "label": "반응",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "right"
+    },
+    {
+      "id": "c11",
+      "from": "b7",
+      "to": "b1",
+      "label": "중요도 조정",
+      "variant": "dashed",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "c12",
+      "from": "b7",
+      "to": "b8",
+      "label": "한 주 반응",
+      "variant": "dashed",
+      "fromSide": "left",
+      "toSide": "bottom"
+    },
+    {
+      "id": "c13",
+      "from": "b8",
+      "to": "b1",
+      "label": "키워드 조정",
+      "variant": "dashed",
+      "fromSide": "right",
+      "toSide": "left"
+    },
+    {
+      "id": "c14",
+      "from": "b10",
+      "to": "reader",
+      "label": "참고 자료",
+      "fromSide": "top",
+      "toSide": "bottom"
+    },
+    {
+      "id": "c15",
+      "from": "b6",
+      "to": "b11",
+      "label": "발송 기록",
+      "fromSide": "bottom",
+      "toSide": "top"
+    }
+  ]
+}
