@@ -23,7 +23,7 @@ _METRIC_ABBR = re.compile(
     r"(?<!\w)(AUROC|AUPRO|AUPR|mAP(?:@[\d.:]+)?|AP(?:50|75)?|mIoU|FB-IoU|IoU|F1|PSNR|SSIM|LPIPS|FID|BLEU|ROUGE(?:-[L12])?|EM|"
     r"SR|DS|RC|WER|CER|MRR|nDCG(?:@\d+)?|Dice|PCK|ADE|FDE|EPE|MAE|RMSE|NDS|HOTA|MOTA)(?![\w-])")
 _METRIC_PHRASE = re.compile(
-    r"\b(accuracy|solve rates?|success(?: rates?)?|driving score|route completion|error rates?|collision rates?|top-1|top-5|recall@\d+|pass@\d+|"
+    r"\b(accuracy|solve rates?|success(?! (?:checks?|criteri(?:on|a)|conditions?|definitions?|counts?)\b)(?: rates?)?|driving score|route completion|error rates?|collision rates?|top-1|top-5|recall@\d+|pass@\d+|"
     r"precision|recall|f1[- ]score|exact match|win rate|(?:any[- ])?medal rates?)\b", re.IGNORECASE)
 # 수치 — 소수 또는 백분율만. 정수는 "Table 1"·"[41]"·연도와 구별이 안 된다.
 _VALUE_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?\s?%|(?<![\w.])\d+\.\d+(?![\w.%])")   # 백분율을 먼저 — "10.5" 만 잡고 "%" 를 흘리지 않게
@@ -179,8 +179,12 @@ _OURS_RE = re.compile(r"(?i)\bours\b|\(ours\)|\bproposed\b|\bour (?:method|model
 _MEAN_RE = re.compile(r"(?i)\b(?:mean|avg\.?|average|overall|total|all)\b")
 # 방법이 아니라 다른 행에서 계산한 행 — "Improvement"(우리 − 가장 강한 비교 방법)·"Rel. Improvement"·"Δ". 이름 **전체**가 이 꼴일 때만 —
 # "Gain"·"Delta" 로 시작하는 진짜 방법 이름(결측 보간 GAIN 등)이 있다(2026-11-03, 2610.41378 표 1 의 "Improvement +2.00" 이 비교 방법으로 찍혔다).
-_DERIVED_ROW_RE = re.compile(r"(?i)(?:rel(?:ative|\.)?\s*|abs(?:olute|\.)?\s*)?(?:improvement|improv\.|impr\.|imp\.)\s*(?:\(.*\))?|(?:Δ|\\Delta)\s*(?:\((?![^)]*\b(?:ours?|proposed)\b)[^)]*\))?")   # "Δ (Ours)" 는 방법 이름(Codex 검토 2026-11-03)
-_METHOD_HEADER_RE = re.compile(r"(?i)^(?:methods?|models?|approach(?:es)?|baselines?|settings?|backbone)$")
+_DERIVED_ROW_RE = re.compile(r"(?i)(?:rel(?:ative|\.)?\s*|abs(?:olute|\.)?\s*)?(?:improvement|improv\.|impr\.|imp\.)\s*(?:\(.*\))?|(?:Δ|\\Delta)\s*(?:\((?![^)]*\b(?:ours?|proposed)\b)[^)]*\))?"
+                             # 2026-12-25 — "\\Delta vs. H_{0}"·"\\Delta_{\\rm prior}"·"Gain over base (pp)"·"Average Gain ✓-✗"·"Change" 가 방법으로 저장돼 있었다
+                             r"|(?:Δ|\\Delta)\s*(?:_\s*\{.*\}|(?:vs\.?|over|relative to|from|against)\s.*)"
+                             r"|(?:average|avg\.?|mean|net|relative|absolute)\s+gains?\b.*|gains?\s+(?:over|vs\.?|relative to)\s.*|changes?\s*(?:\(.*\))?")   # "Δ (Ours)" 는 방법 이름(Codex 검토 2026-11-03)
+_METHOD_HEADER_RE = re.compile(r"(?i)^(?:methods?|(?:base |backbone )?models?|approach(?:es)?|baselines?|settings?|backbone|polic(?:y|ies)|systems?|variants?|"
+                               r"agents?|algorithms?|configurations?|harness(?:es)?|encoders?|techniques?)$")
 _ABLATION_RE = re.compile(r"(?i)\babla(?:tion|te|ting)\b|\bcontribution of\b|\beffect of\b")
 # 설명문 **첫 문장**이 다른 양을 잰 표(데이터 통계·설정값·저장 공간·속도)라고 밝히면 본문의 지표를 빌려 붙이지 않는다 — 2026-12-23 실측: "Statistics
 # of the retrieval evaluation datasets" 의 질의 수와 "memory index storage (MB)" 가 nDCG@10 으로, 하이퍼파라미터 표의 학습률이 성공률로 저장됐다.
@@ -188,7 +192,8 @@ _ABLATION_RE = re.compile(r"(?i)\babla(?:tion|te|ting)\b|\bcontribution of\b|\be
 _OTHER_QUANTITY_RE = re.compile(
     r"(?i)\b(?:hyper-?\s?parameters?|statistics|storage|latency|run-?time|throughput|(?<!data )(?<!sample )efficiency|"
     r"(?:inference|training|wall-clock) (?:time|speed|cost)|overhead|peak memory|memory (?:usage|footprint|consumption|cost)|"
-    r"token (?:usage|consumption|cost)|api cost|flops|parameter counts?)\b|\((?:[KMG]B|ms|s|sec|min|h|hours?|Hz|FPS|USD|\$|tokens?)\)")
+    r"token (?:usage|consumption|cost)|api cost|flops|parameter counts?|resistance|partition sizes?|cosine|calibration)\b|"
+    r"\((?:[KMG]B|ms|s|sec|min|h|hours?|Hz|FPS|USD|\$|tokens?)\)")
 
 
 def _caption_lead(caption: str) -> str:
@@ -197,8 +202,98 @@ def _caption_lead(caption: str) -> str:
     return re.split(r"(?<=[\w)\]%])(?<!\bvs)(?<!\bal)(?<!\bFig)(?<!\bTab)(?<!\bEq)(?<!\bapprox)(?<!\.[a-z])\.\s+(?=[A-Z])", text, maxsplit=1)[0]
 
 
+# "with ↑ indicating performance gains"·"↑: higher is better" 은 화살표의 풀이지 지표 이름이 아니다(2610.12914 표 1).
+_ARROW_LEGEND_RE = re.compile(r"(?i)(?:\\(?:up|down)arrow|[↑↓])[\s)]*(?:/\s*(?:\\(?:up|down)arrow|[↑↓])[\s)]*)?(?:indicat|denot|mean|represent|show|mark|stand|=|:)")
+
+
 def _measures_other(caption: str) -> bool:
     return bool(_OTHER_QUANTITY_RE.search(_caption_lead(caption)))
+
+
+# ---- 성능값이 아닌 칸 가려내기(2026-12-25, §304) — 242편을 다시 읽어 나온 오류 유형만 다룬다.
+# 자원·횟수를 잰 열. 이름 **전체**가 이 꼴일 때만 — "Success rate / 50 episodes" 의 "50 episodes" 는 조건이고, "Memory"·"Time" 은 방법 묶음·질문 유형 이름일 수 있다.
+_RESOURCE_COL_RE = re.compile(
+    r"(?i)(?:(?:avg\.?|average|mean|median|total|env\.?|environment|agent|#|no\. of|number of)\s*)*"
+    r"(?:steps?|episodes?|eps\.?|costs?|wall[- ]time|run-?time|latency|tokens?|requests?|api calls?|robot-h(?:ours?)?|regret|p[- ]values?|p_\{.*\})"
+    r"(?:\s+per\s+[\w ]+)?\s*(?:\([^)]*\))?")
+_RESOURCE_BLOCK_RE = re.compile(r"(?i)\btokens? per\b|\b(?:run-?time|latency|costs?|wall[- ]time)\s*(?:per\b|\()")
+# 학습 설정 행. 한 표에 둘 이상이면 설정 표다 — 본문에서 빌린 지표를 붙이지 않는다.
+_CONFIG_ROW_RE = re.compile(
+    r"(?i)(?:(?:global|local|total|effective|per-gpu|mini)[- ]?\s*)*batch size\b.*|(?:[\w-]+\s+){0,2}learning rate\b.*|weight decay\b.*|optimi[sz]er|"
+    r"(?:[\w-]+\s+){0,2}(?:training|optimi[sz]er|gradient|warm-?up|fine-?tuning)\s+(?:updates|steps|iterations|epochs)\b.*|"
+    r"(?:action\s+|executed\s+)?(?:chunk length|chunk size|action horizon|action dimension)\b.*|parallel environments")
+_COUNT_ROW_RE = re.compile(r"(?i)(?:#|number of)\s*(?:of\s+)?[a-z].*")
+# 성공 "횟수" 표 — 41(50회 중)을 성공률 41 로 적으면 다른 논문의 % 와 견줘진다.
+_COUNT_CAPTION_RE = re.compile(r"(?i)\bsuccess(?:es)? (?:counts?\b|out of \d)|\bsuccessful (?:tasks|episodes|trials)\b|\bhighest count\b")
+_COUNT_CELL_RE = re.compile(r"\s*\d{1,3}(?:,\d{3})*\s*(?:\(.*\))?\s*")
+# 첫 문장이 "차이를 적은 표"라고 밝히는 말(2610.29730 표 11·2610.30814 표 11·2611.01230 표 14)
+_CHANGE_LEAD_RE = re.compile(r"(?i)\bpaired differences?\b|\bBD-?rates?\b|^(?:changes?|differences?)\s+(?:from|between|in)\b|"
+                             r"\b(?:relative|absolute)\s+(?:SR|success|accuracy|performance|AUROC)\s+(?:rate\s+)?(?:drops?|degradation|declines?)\b")
+# 0~100(또는 0~1)을 벗어날 수 없는 지표
+_RATE_RE = re.compile(r"(?i)\b(?:accuracy|success|solve rates?|precision|recall|win rate|exact match|top-[15]|pass@\d+|f1)\b|"
+                      r"(?<!\w)(?-i:AUROC|AUPRO|AUPR|mAP|AP(?:50|75)?|mIoU|FB-IoU|IoU|F1|SR|MRR|nDCG)(?![\w-])")
+_NOT_RATE_RE = re.compile(r"(?i)normali[sz]ed|relative|BD-rate|\berror|speed-?up")
+
+
+def _rate_metric(path: list[str]) -> bool:
+    joined = " / ".join(path)
+    return bool(_RATE_RE.search(joined)) and not _NOT_RATE_RE.search(joined)
+
+
+def _resource_columns(paths: list[list[str]]) -> set[tuple[str, ...]]:
+    """자원·횟수 열의 경로. 같은 윗단 아래에 자원 열이 둘 이상이고 지표 이름을 단 열이 없으면 그 묶음 전체가 자원이다 —
+    "Binary success, 10 runs / Eps. · Robot-h · Med. · Saved"(2612.13815 표 4)는 성공률이 아니라 성공 판정까지 든 비용이다."""
+    paths = [[clean_label(x) for x in p] for p in paths if p]
+    hit = {tuple(p) for p in paths if any(_RESOURCE_COL_RE.fullmatch(x) for x in p)}
+    for parent in {p[:-1] for p in hit if len(p) > 1}:
+        leaves = [tuple(p) for p in paths if tuple(p[:-1]) == parent]
+        if len({p for p in leaves if p in hit}) >= 2 and not any(
+                _is_metric(p[-1]) or re.fullmatch(r"(?i)(?:rate|avg\.?|average|mean|overall)\s*(?:\(%\))?|%", p[-1]) for p in leaves):
+            hit.update(leaves)
+    return hit
+
+
+def _impossible(value: float) -> bool:
+    return value < 0 or value > 100
+
+
+def _drop_impossible(rows: list[dict]) -> list[dict]:
+    """비율 지표에 나올 수 없는 값(음수·100 초과)과, 그런 값이 드러내는 **다른 양의 줄**을 뺀다. 한 칸만 빼면 같은 줄의 60 이 성적으로 남는다.
+    - 열: 부호 붙은 값뿐이거나 음수가 둘 이상이면 차이를 적은 열이다. 100 넘는 값이 절반을 넘으면 횟수·시간 열이다. 절반까지는 행의 문제다 —
+      "Rescued 369 · Broken 102" 두 행 때문에 같은 열의 성공률 72.6·81.5 를 버리지 않는다(2610.19579 표 1).
+    - 빌린 지표(`_borrowed`)는 근거가 약하다. 한 열이 통째로 불가능하면 그 구획에 지표를 잘못 빌린 것이고(2612.27210 표 9), 한 행의 절반 이상이
+      불가능하면 그 행은 횟수 행이다("Selected scenarios 10 · 500 · 400")."""
+    rate = [r for r in rows if r["_rate"]]
+    bad: set[int] = {id(r) for r in rate if _impossible(r["value"])}
+    if not bad and not any((r["text"] or "").lstrip()[:1] in "+-−" for r in rate if r["text"]):
+        return rows
+    columns: dict[tuple, list[dict]] = {}
+    lines: dict[str, list[dict]] = {}
+    for r in rate:
+        columns.setdefault((r.get("block_id", ""), r["_col"]), []).append(r)
+        if r["_borrowed"]:
+            lines.setdefault(r["locator"].rsplit("c", 1)[0], []).append(r)
+    drop, misread = set(bad), set()
+    for (block, _), members in columns.items():
+        over = sum(r["value"] > 100 for r in members)
+        if len(members) >= 2 and over == len(members) and all(r["_borrowed"] for r in members):
+            misread.add(block)
+        if (over >= 2 and over * 2 > len(members) or sum(r["value"] < 0 for r in members) >= 2
+                or len(members) >= 2 and all(re.match(r"\s*[+\-−]", r["text"] or "") for r in members)):
+            drop.update(id(r) for r in members)
+    for members in lines.values():
+        over = sum(r["value"] > 100 for r in members)
+        if over >= 2 and over * 2 >= len(members):
+            drop.update(id(r) for r in members)
+    drop.update(id(r) for r in rate if r["_borrowed"] and r.get("block_id", "") in misread)
+    return [r for r in rows if id(r) not in drop]
+
+
+def _metric_name(label: str) -> bool:
+    """행 이름이 **지표 이름 자체**인가("MRR@10"·"I-AUROC (%)"). 이름 속에 지표 글자가 든 방법("PatchCore (Point-MAE)")은 아니다."""
+    bare = re.sub(r"@\s*\d+|\([^)]*\)", "", clean_label(label)).strip()
+    token = metric_token(bare)
+    return bool(token) and norm_key(token) == norm_key(bare)
 
 
 MAX_COLUMNS_PER_KEY = 8          # 한 (벤치마크, 지표)에 열이 이보다 많으면 범주별 열이다 — 평균 열만 쓴다
@@ -213,6 +308,8 @@ def direction(metric_label: str) -> str | None:
         return "lower"
     if _HIGHER_HINT_RE.search(metric_label) or re.search(r"\\(?:up|Up)arrow", metric_label):
         return "higher"
+    if re.search(r"(?i)\battack success\b|\bASR\b", metric_label):
+        return None                              # 공격 논문은 높을수록, 방어 논문은 낮을수록 좋다 — 화살표 없이는 모른다(2026-12-25, 2610.05640)
     if _LOWER_BETTER_RE.search(metric_label):
         return "lower"
     if _METRIC_ABBR.search(metric_label) or _METRIC_PHRASE.search(metric_label):
@@ -280,7 +377,7 @@ def benchmark_candidates(text: str, claims: list[dict] | None = None) -> list[st
     out.extend(re.findall(r"(?<![\w-])([A-Z][A-Za-z0-9]*-bench)(?![\w-])", text or ""))
     unique: dict[str, str] = {}
     for bench in out:
-        if bench and not _BENCH_NOISE.search(bench):
+        if bench and not _BENCH_NOISE.search(bench) and not _MODEL_NAME_RE.fullmatch(bench) and not _metric_name(bench):
             unique.setdefault(bench.casefold(), bench)
     return list(unique.values())[:30]
 
@@ -288,10 +385,43 @@ def benchmark_candidates(text: str, claims: list[dict] | None = None) -> list[st
 # diag.json의 후보 및 그 원문 문맥을 확인한 잡음만 제외한다.
 _BENCH_NOISE = re.compile(
     r"(?i)conference|learning representations|information processing systems|robotics and automation|"
-    r"^(?:Task Group \d+|Tasks \d+|CPU|GPU|TRL|HuggingFace Transformers|GPT-5|Qwen2|FULL|Robot Learning|"
+    r"^(?:Task Group \d+|Tasks \d+|CPU|GPU|TRL|HuggingFace Transformers|GPT-5|Qwen2|FULL|ASR|VLAs?|WAMs?|VLMs?|LLMs?|PPO|GRPO|SFT|Robot Learning|"
     r"Intelligent Robots|Robotics 39|Computer Vision|Pattern Recognition|Machine Learning|"
     r"Autonomous Agents|Multiagent Systems|Artificial Intelligence|World Wide Web|"
     r"Language Modeling|Knowledge Discovery|Data Mining|Empirical Methods|Intelligent Transportation Systems)$")
+
+
+# 모델·장비 계열 이름("on GR00T N1.7"·"on GPT-4o"·"on RTX 5090")은 벤치마크가 아니다 — 관측 DB 에 이 이름으로 묶인 행이 있었다(2026-12-25).
+# 뒤에 붙는 것은 판 번호·크기 표기뿐일 때만 — "GPT-4V-Eval"·"LLaVA-Bench" 같은 벤치마크 이름은 남긴다.
+_MODEL_NAME_RE = re.compile(
+    r"(?i)(?:GPT|Qwen|Llama|Gemini|Gemma|Claude|DeepSeek|Mistral|Mixtral|Kimi|GLM|Grok|InternVL|LLaVA|PaliGemma|GR00T|OpenVLA|SmolVLA|SpatialVLA|CogACT|MolmoAct|Diffusion Policy|V-JEPA|Cosmos(?:-[A-Za-z]+)?|Wan|FLUX|Opus|Sonnet|Haiku|Fable|RTX)"
+    r"(?:[\s-]?(?:[vnkra]?\d[\w.]*|astra|sol|luna|opus|sonnet|haiku|fable|flash|pro|lite|mini|max|plus|coder|instruct|chat|image|oss|oft|vl|omni))*")
+
+
+def _called_benchmark(bench: str, texts: str) -> bool:
+    """이 논문이 자기 것으로 내세운 이름이 정말 벤치마크인가 — 원문이 그 이름을 벤치마크·데이터셋이라고 부를 때만. "RAD-V2" 처럼 방법 이름뿐이면 그 방법의
+    모든 결과가 "RAD-V2 벤치마크" 성적이 된다(2026-12-25, 2612.31859 의 259행)."""
+    return bool(re.search(r"(?i)bench|arena|eval", bench)
+                or re.search(r"(?i)(?<![\w-])" + re.escape(bench) + r"(?:\s+\w+)?\s+(?:benchmark|dataset|leaderboard|test set|environments)\b", texts))
+
+
+def _listed_as_method(bench: str, tables: list[dict]) -> bool:
+    """방법 열(Method·Policy·System)에 행으로 적힌 이름인가 — 비교 대상 방법(PPO·V-JEPA·DualMap)이 후보에 섞이면 그 이름의 "벤치마크" 성적이 된다.
+
+    한 줄이 통째로 같은 글자인 구획 머리("MVTec AD" 를 전 칸에 펼친 행)는 방법 열에 있어도 데이터셋 이름이라 세지 않는다(2026-12-25).
+    설명문이 "AUROC on VID-AD" 라고 하면 방법과 데이터셋의 이름이 같은 논문이다(2612.04956) — 남긴다. "AEGIS-style CBF-QP" 처럼 꾸밈말 뒤에 온 것도 방법이다."""
+    if any(re.search(r"(?i)\bon (?:the )?" + _bench_re(bench).pattern, t.get("caption") or "") for t in tables):
+        return False
+    pattern = re.compile(r"\s*(?:[\w.-]+-style\s+)?" + _bench_re(bench).pattern + r"\s*(?:\[[^\]]*\]|\([^)]*\)|[†‡*§])*\s*", _bench_re(bench).flags)
+    for t in tables:
+        grid, head = t.get("grid") or [], t.get("header_rows") or 0
+        if not head:
+            continue
+        for c, name in enumerate(grid[head - 1]):
+            if _METHOD_HEADER_RE.match(clean_label(name)) and any(
+                    c < len(row) and len(set(row)) > 1 and pattern.fullmatch(row[c]) for row in grid[head:]):
+                return True
+    return False
 
 
 def _unique_metric(text: str) -> str:
@@ -467,6 +597,51 @@ def _table_benchmarks(t: dict, caption: str, benchmarks: list[str], context: str
            for r in (None, *(h + 1 for h in t.get("reheads") or ())) for c in range(len(t["grid"][0]))):
         in_caption = []
     return in_caption
+
+
+def _corner_benchmark(tables: list[dict], t: dict, benchmarks: list[str]) -> str | None:
+    """왼쪽 위 칸에 데이터셋 이름을 적은 표의 벤치마크. None 이면 그런 표가 아니다, 빈 문자열이면 그런 표인데 모르는 이름이다.
+
+    2612.31859 표 A18 은 한 그림에 두 표가 있고 왼쪽 위 칸이 "MVTec 3D-AD (dev.)"·"Eyecandies (frozen)" 다. 설명문에는 MVTec 3D-AD 만 나와
+    Eyecandies 의 범주별 값이 MVTec 3D-AD 성적이 됐다. 같은 그림의 다른 표가 그 칸에 벤치마크를 적었으면 이 표의 칸도 데이터셋 이름이다."""
+    def named(x: dict) -> str:
+        corner = x["grid"][0][0]
+        found = [b for b in benchmarks if _bench_re(b).match(corner)]
+        others = any(_bench_in([cell], benchmarks) for row in x["grid"][:x["header_rows"]] for cell in row[1:])
+        return max(found, key=len) if found and not others else ""
+    if not t["grid"][0][0] or not t.get("header_rows"):
+        return None
+    own = named(t)
+    if own:
+        return own
+    return "" if any(x is not t and x.get("grid") and x.get("id") == t.get("id") and named(x) for x in tables) else None
+
+
+def _dataset_label(t: dict, row: int) -> tuple[str, bool]:
+    """행 이름에서 데이터셋을 찾을 부분 — 머리가 "Method"·"Model" 인 열의 칸은 뺀다. 본문이 "on VISTA"·"on MemER" 라고 쓴 비교 방법이 벤치마크 후보가 되면
+    그 방법의 행만 "VISTA 벤치마크" 성적으로 갈라져 나갔다(2026-12-25, 관측 DB 의 A-Mem·MemER·VISTA·V-JEPA 등).
+
+    둘째 값은 방법 열을 실제로 떼어냈는가 — 그러면 남은 "MVTec AD [1]" 은 인용이 붙었어도 데이터셋이다(`_cited_as_benchmark` 를 거치지 않는다)."""
+    import arxiv_tables
+    grid = t["grid"]
+    parts: list[str] = []
+    split = False
+    for c, text in enumerate(grid[row]):
+        if arxiv_tables._value_start(text):
+            break
+        head = clean_label(arxiv_tables.column_path(t, c, row)[-1]) if arxiv_tables.column_path(t, c, row) else ""
+        if text and _METHOD_HEADER_RE.match(head):
+            split = True
+        elif text and (not parts or parts[-1] != text):
+            parts.append(text)
+    return " ".join(parts), split
+
+
+def _combined_labels(t: dict, rows: list[int], benchmarks: list[str]) -> bool:
+    """방법 열 한 칸에 방법과 벤치마크를 같이 적은 표인가("OurNet Bench-A"·"Base Bench-B") — 절반이 넘는 행이 벤치마크를 적고 그 이름이 둘 이상일 때만.
+    비교 방법 하나가 후보에 섞인 표("JAM (Ovis-U1)")까지 풀어 주면 그 행만 엉뚱한 벤치마크로 갈라진다."""
+    named = [b for r in rows if (b := _bench_in([t["grid"][r][0]], benchmarks))]
+    return len(set(named)) >= 2 and len(named) * 2 > len(rows)
 
 
 def own_label(label: str, method: str) -> bool:
@@ -663,6 +838,17 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
     지어내지 않는다. 실측(2026-09-30): P³-SAM 표는 데이터셋 이름이 열이 아니라 **행** 앞 칸에 있다(`Surface Defects-4i Ours ResNet50`)."""
     import arxiv_tables
     out: list[dict] = []
+    # 제목의 방법 이름과 같거나 표에 "VSAS (Ours)" 라고 적힌 후보는 방법이다(2612.16143 은 제목에 이름이 없다). 원문이 벤치마크·데이터셋이라
+    # 부르면 남긴다 — "RoboIAD-40 (Ours)" 는 논문이 만든 데이터셋이다(2612.24290).
+    described = context + " " + " ".join(t.get("caption") or "" for t in tables)
+    firsts = {row[0] for t in tables if t.get("grid") and not re.match(r"(?i)\s*(?:dataset|benchmark)s?\b", t["grid"][0][0])
+              for row in t["grid"] if _OURS_RE.search(row[0])}
+    benchmarks = [b for b in benchmarks if _called_benchmark(b, described) or not (
+        method and re.fullmatch(re.escape(norm_key(method)) + r"[\d.]*", norm_key(b))    # "AmphionLive-1.0" 은 AmphionLive 의 판 번호다
+        or any(re.search(r"(?:^|\+)\s*" + _bench_re(b).pattern + r"\s*\((?:ours|proposed)\)", f, re.I) for f in firsts)
+        or _listed_as_method(b, tables))]
+    # 행 이름 속의 이 논문 이름("Qwen-Image-Edit + AnomCraft")은 방법이다 — 벤치마크를 같이 낸 논문이라도 행 이름에서는 데이터셋으로 읽지 않는다.
+    row_benchmarks = [b for b in benchmarks if not method or norm_key(b) != norm_key(method)]
     context_metrics: dict[str, str] = {}
     author = _author_metric_columns(tables, method=method, benchmarks=benchmarks, context=context)
     for ti, t in enumerate(tables):
@@ -671,6 +857,8 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
         caption = t.get("caption") or ""
         # 첫 문장이 다른 양을 잰 표라고 하면 뒤 문장의 지표("Accuracy is reported separately.")도 이 표의 것이 아니다(Codex 검토)
         cap_metric = _unique_metric(_caption_lead(caption) if _measures_other(caption) else caption)
+        if _CHANGE_LEAD_RE.search(_caption_lead(caption)):
+            continue                                        # 차이·하락폭 표 — 성공률 19.9 가 아니라 19.9 만큼 떨어졌다는 뜻이다
         if _ABLATION_RE.search(caption):
             continue                                        # 절제 실험 표 — 변형 행은 경쟁 결과가 아니다(행 이름도 "✓" 뿐이다)
         transposed = _transposed_results(t, ti, method, benchmarks)
@@ -678,15 +866,33 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
             out.extend(transposed)
             continue
         in_caption = _table_benchmarks(t, caption, benchmarks, context)
+        corner = _corner_benchmark(tables, t, benchmarks)
+        if corner is not None:
+            in_caption = [corner] if corner else []
         rows: list[dict] = []
         blocks = row_blocks(t)
-        for cell in arxiv_tables.find_cells(t, lambda _lbl: True, lambda _path: True):
+        cells = arxiv_tables.find_cells(t, lambda _lbl: True, lambda _path: True)
+        names = {cell["row"]: model_label(cell["row_label"]) for cell in cells}
+        config_table = sum(bool(_CONFIG_ROW_RE.fullmatch(n)) for n in names.values()) >= 2
+        metric_rows = {r for r, n in names.items() if _metric_name(n)}
+        combined = _combined_labels(t, [r for r in names if r in blocks], row_benchmarks)
+        datasets = {r: (cell_text, False) if combined and not _dataset_label(t, r)[0] else _dataset_label(t, r)
+                    for r, cell_text in ((r, t["grid"][r][0]) for r in names)}
+        resource = _resource_columns([[p for p in cell["column_path"] if p] for cell in cells])
+        # "Success | Fail | Timeout | Rate (%)" — 비율 열이 따로 있으면 Success 는 횟수다
+        leaves = {clean_label(cell["column_path"][-1]).lower() for cell in cells if cell["column_path"]}
+        counts = bool(_COUNT_CAPTION_RE.search(caption)) or bool(leaves & {"fail", "fails", "failure", "failures", "timeout"}) and "rate (%)" in leaves
+        for cell in cells:
             if cell["row"] not in blocks:
                 continue                                    # 구획 머리 행 — 이름 속 숫자("Gemini-3-Flash")를 값으로 읽지 않는다
             path = [p for p in cell["column_path"] if p]
             # 성공 횟수로 나눈 과제 수 열은 pass 점수가 아니다(2026-10-13 로컬 표 대조).
             if any(re.search(r"pass@\d+\s*=\s*\d+\s*/\s*\d+", p, re.I) for p in path):
                 continue
+            if tuple(clean_label(p) for p in path) in resource or _COUNT_ROW_RE.fullmatch(names[cell["row"]]):
+                continue                                    # 걸음 수·비용·토큰·과제 수 — 윗단이 "Success" 여도 성적이 아니다
+            if path and _measures_other(caption) and re.search(r"(?i)\bonly$|\s\+\s", clean_label(path[-1])):
+                continue                                    # "MPBench resistance (%)" 의 "Recall only"·"Retention + recall" 은 지표가 아니라 설정 이름이다(2611.20144)
             defined = _defined_pass_metric(path[-1], context) if path else ""
             if defined:
                 path = path[:-1] + [defined + " / " + path[-1]]
@@ -697,34 +903,43 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
             bench_hint = _bench_in(path, benchmarks) or (in_caption[0] if len(in_caption) == 1 else "")
             if not _is_metric(caption) and context and bench_hint and bench_hint not in context_metrics:
                 context_metrics[bench_hint] = _context_metric(context, bench_hint)
-            inferred = cap_metric or (context_metrics.get(bench_hint, "") if not (_is_metric(caption) or _measures_other(caption)) else "")
+            # 설명문이 "PRR@0.5↑" 처럼 화살표로 자기 지표를 밝히면 그게 무엇인지 몰라도 본문의 다른 지표는 아니다(2026-12-25, 2611.35777).
+            inferred = cap_metric or (context_metrics.get(bench_hint, "") if not (
+                _is_metric(caption) or _measures_other(caption) or _ARROW_RE.search(_ARROW_LEGEND_RE.sub("", caption))) else "")
+            if config_table or metric_rows and cell["row"] not in metric_rows:
+                inferred = ""                               # 설정 표이거나, 지표 이름이 행에 적힌 표("MRR@10" 행 옆의 "Documents" 행)
             # 구획 이름이 자기 지표를 밝히면("Never lifted ↓") 설명문의 지표는 그 구획의 것이 아니다 — 2612.34118 표 1 의 파지 실패율이 성공률로
             # 저장됐다(2026-12-23). 구획 이름이 아는 지표면 그것을 쓰고, 모르는 지표면 그 행들을 버린다 — 방향이 같아도
             # 다른 양일 수 있다("Grasp attempts ↑" 의 3 이 성공률 3 이 된다, Codex 검토).
             block_label = blocks[cell["row"]][1]
+            if _RESOURCE_BLOCK_RE.search(block_label) and not _is_metric(block_label):
+                continue                                    # "Agent tokens per stimulus" 구획(2611.20144 표 4)
             if _ARROW_RE.search(block_label) and not _is_metric(" / ".join(path)):
                 if _is_metric(block_label):
                     path = [block_label] + path
                 elif inferred:
                     continue
+            borrowed = False
             # 지표 없는 열은 평균·벤치마크 자체·캡션이 명시한 시행 설정에만 보충한다.
             if path and not _is_metric(" / ".join(path)) and inferred and (
                     (_MEAN_RE.fullmatch(path[-1].rstrip(".")) or all(_bench_re(bench_hint).fullmatch(p) for p in path)
                      or (cap_metric and re.fullmatch(r"[PT]@\d+", path[-1]) and path[-1] in caption))):
-                path = [inferred] + path
+                path, borrowed = [inferred] + path, True
             joined = " / ".join(path)
             if not _is_metric(joined) or not path:
                 continue
             label_row = cell["row_label"]
-            named = {pr_b for pr_b in benchmarks if _bench_re(pr_b).search(joined) or _cited_as_benchmark(pr_b, label_row)}
+            data_label, split = datasets[cell["row"]]
+            in_row = [b for b in row_benchmarks if (_bench_re(b).search(data_label) if split else _cited_as_benchmark(b, data_label))]
+            named = {b for b in benchmarks if _bench_re(b).search(joined)} | set(in_row)
             if len(named) > 1:
                 continue                                    # 교차 데이터셋 설정(A → B) — 어느 벤치마크 값인지 하나로 못 정한다
-            bench = _bench_in(path, benchmarks) or _bench_in([label_row], [b for b in benchmarks if _cited_as_benchmark(b, label_row)]) or (in_caption[0] if len(in_caption) == 1 else "")
+            bench = _bench_in(path, benchmarks) or _bench_in([data_label], in_row) or (in_caption[0] if len(in_caption) == 1 else "")
             if not bench:
                 continue
             bpat = _bench_re(bench)
             metric = clean_label(" / ".join(p for p in path if not bpat.fullmatch(clean_label(p)))) or clean_label(joined)
-            model = model_label(re.sub(r"\s+", " ", bpat.sub("", label_row)).strip() or label_row)
+            model = model_label(re.sub(r"\s+", " ", bpat.sub("", label_row) if bpat.search(data_label) and bench in row_benchmarks else label_row).strip() or label_row)
             # 이 논문 행만 이름을 잇는다 — 비교 행 "+Foo-S" 를 "Base + Foo-S" 로 바꾸면 자기 변형 제외(이름 접두 검사)를 빠져나간다(Codex 검토 P2).
             base_row = _plus_base_row(t, cell["row"], blocks) if model.startswith("+") else None
             if base_row is not None and own_label(model, method):
@@ -735,17 +950,20 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
                 continue                                    # 이름 없는 행(빈칸·체크 표시뿐) — 누구의 값인지 모른다
             if _DERIVED_ROW_RE.fullmatch(model.strip()):
                 continue                                    # 계산 행(Improvement·Δ) — 방법이 아니다
+            if counts and _COUNT_CELL_RE.fullmatch(cell["text"] or ""):
+                continue                                    # 성공 횟수 — 정수 칸만(같은 표의 백분율 칸은 남긴다)
             own = own_label(model, method)
             rows.append({"benchmark": bench, "metric": metric, "bench_key": norm_key(bench), "metric_key": metric_key(metric),
                          "direction": direction(joined), "value": cell["value"], "text": cell["text"], "model": model, "own": own,
                          # 표 순번을 넣는다 — 한 figure 에 표가 둘이면 파서가 같은 id 를 준다(Codex 재현: DS 표·SR 표가 같은 키로 덮였다).
-                         "locator": f"{t.get('id')}#{ti}:r{cell['row']}c{cell['col']}", "caption": caption[:160], "_col": column,
+                         "locator": f"{t.get('id')}#{ti}:r{cell['row']}c{cell['col']}", "caption": caption[:160], "_col": column, "_borrowed": borrowed, "_rate": _rate_metric(path),
                          **({"block_id": blocks[cell["row"]][0], "block": blocks[cell["row"]][1]} if blocks[cell["row"]][0] else {}),
                          **({"_base_row": base_row} if base_row is not None else {}),
                          # 지표 이름을 저자 문장에서 확인한 열 — 근거 문장을 남기고, 그 값을 말한 이 논문 칸은 대표값으로 앞세운다.
                          **({"metric_source": "author_text", "metric_evidence": recovered["sentence"],
                              "author_value": own and cell["row"] == recovered["row"]}
                             if recovered else {})})
+        rows = _drop_impossible(rows)
         # 범주·fold 별 열은 쌓지 않는다. 같은 머리 아래(마지막 칸만 다른 열들)에 평균 열(Mean·Avg)이 있으면 **그 평균 열만**, 없는데 열이
         # MAX_COLUMNS_PER_KEY 보다 많으면 범주별 표로 보고 버린다(2026-09-30 실측: P³-SAM 표가 Fold-0/1/2/MEAN 을 따로 두었다).
         groups: dict[tuple[str, str], set[tuple[int, int]]] = {}
@@ -766,7 +984,9 @@ def table_results(tables: list[dict], *, method: str, benchmarks: list[str], con
                 if seen[(r["locator"].split(":r")[0], r["locator"].split(":r")[1].split("c")[0], r["bench_key"], r["metric_key"])] == 1]
         _mark_gains(rows)
         for r in rows:
-            parent, _ = r.pop("_parent"), r.pop("_col")
+            parent = r.pop("_parent")
+            for key in ("_col", "_borrowed", "_rate"):
+                r.pop(key)
             last_is_mean = " / " in r["metric"] and bool(_MEAN_RE.search(r["metric"].rsplit(" / ", 1)[1]))
             if parent[1] and means.get(parent) and not last_is_mean:
                 continue

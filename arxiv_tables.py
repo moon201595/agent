@@ -126,6 +126,9 @@ def math_number_text(text: str) -> str | None:
     for _ in range(4):                                       # \bm{\mathbf{..}} 같은 겹친 서식
         out = _MATH_WRAP.sub(r'\1', out)
     out = out.replace('\\pm', '±').replace('\\mp', '∓').replace('\\%', '%').replace('{', ' ').replace('}', ' ')
+    # "79.5_{\\scriptstyle\\pm 0.1}"(2026-12-25, 2610.32964 표 2) — 첨자 안에 ± 가 이미 있으면 밑줄만 걷는다. 못 걷으면 칸이 수치로 안 읽혀
+    # 첫 온전한 수 0.1(표준편차)이 성능값으로 저장되고 행 이름이 앞 칸들을 삼켰다.
+    out = re.sub(r'_\s*(?=[±∓])', ' ', out)
     # 수치 아래첨자 하나("평균_{표준편차}")는 오차 표기로 읽는다 — 그 표 설명이 "standard deviations over three seeds in subscripts" 였다.
     # 아래첨자가 수치가 아니면(x_{t}) 그대로 두어 None 이 된다.
     sub = _MATH_SUBSCRIPT_ERROR.fullmatch(' '.join(out.split()))
@@ -174,14 +177,24 @@ def plain_text(html: str) -> str:
     return _text(parser.root)
 
 
+# 부등호가 앞에 붙은 수 — 값 자리에 온 한계값(2026-12-25, 2611.20144 표 7 "\\leq 100.00" 이 행 이름으로 읽혔다).
+_BOUND = re.compile(r'(?:\\(?:leq?|geq?|lt|gt|leqslant|geqslant)(?![A-Za-z])|[<>≤≥])\s*[+\-−]?\.?\d')
+_APPROX = re.compile(r'(?:\\(?:approx|sim)(?![A-Za-z])|[≈~∼])\s*\.?\d')
+
+
+def _value_start(text: str) -> bool:
+    """행 이름이 끝나고 값이 시작되는 칸 — 수치·결측에 더해 한계값·어림값("\\approx 4760")도 값 자리다."""
+    return _numeric_cell(text) or text.lower() in _MISSING or bool(_BOUND.match(text) or _APPROX.match(text))
+
+
 def cell_number(text: str) -> float | None:
     """오차·개선량보다 먼저 쓰인 유한 수치를 택하며 방법명 속 숫자는 수치로 보지 않는다."""
     text = text.strip()
     # 시행 횟수 13/20을 13점으로 읽으면 분모가 사라진다(2026-10-12 Human2Dex).
     if re.search(r"\d\s*/\s*\d", text):
         return None
-    if text.lower() in _MISSING:
-        return None
+    if text.lower() in _MISSING or _BOUND.match(text):
+        return None                              # "\\leq 15.63" 은 측정값이 아니라 한계값이다 — 15.63 으로 적으면 없는 성적이 된다
     match = _NUMBER.search(_GROUPED.sub(lambda m: re.sub(r'[^0-9]', '', m[0]), text))
     if match is None:
         return None
@@ -510,7 +523,21 @@ def head_rows(table: dict, row: int | None = None) -> list[int]:
     group = list(range(first, last + 1))
     # 다시 나온 머리보다 위 단은, 값 열 전체에 걸친 한 이름("Metrics")일 때만 이어받는다 — 열 묶음 이름("LIBERO | GR1")은 새 열과 짝이 맞는지 모른다.
     upper = [r for r in rows[:max(0, len(rows) - len(group))] if len({t for t in table['grid'][r][1:] if t}) == 1]
+    if not upper and len(group) == 1 and _same_grouping(table['grid'], rows, last):
+        upper = rows[:-1]
     return upper + group
+
+
+def _same_grouping(grid: list[list[str]], rows: list[int], again: int) -> bool:
+    """다시 나온 머리가 맨 위 머리의 **아랫단만** 되풀이한 것인가 — "(빈칸) | LIBERO-ID, SmolVLA(6칸) | …" 이 "Method | AUROC | TPR | …" 아래 단을
+    대신한다(2026-12-25, 2612.16143 표 10~12). 윗단을 잃으면 여섯 열이 같은 이름이 되어 값을 어느 지표에도 못 붙인다.
+    묶음이 갈리는 자리가 맨 위의 아랫단과 똑같고, 한 묶음 안의 열을 윗단만이 가를 때만 이어받는다 — 갈리는 자리가 다르면 새 열의 뜻을 모른다."""
+    if len(rows) < 2 or grid[again][0] != grid[rows[-1]][0]:
+        return False
+    joined = lambda r: tuple(c for c in range(2, len(grid[r])) if grid[r][c] and grid[r][c] == grid[r][c - 1])
+    merged = joined(again)
+    return bool(merged) and merged == joined(rows[-1]) and all(
+        any(grid[r][c] != grid[r][c - 1] for r in rows[:-1]) for c in merged)
 
 
 def column_path(table: dict, col: int, row: int | None = None) -> list[str]:
@@ -565,7 +592,7 @@ _MARKS = frozenset({'✓', '✔', '✗', '✘', '×', '\\checkmark', '\\ding{51}
 def _label_parts(table: dict, row: int) -> tuple[str, str]:
     labels = []
     for text in table['grid'][row]:
-        if _numeric_cell(text) or text.lower() in _MISSING:
+        if _value_start(text):
             break
         # 병합 복제를 줄이는 같은 칸 합치기는 설정 표시에 쓰지 않는다 — "✓ ✓" 를 "✓" 로 줄이면 "✓ ✘" 행과 구별이 무너진다.
         if text and (not labels or labels[-1] != text or text in _MARKS):
@@ -595,7 +622,7 @@ def find_cells(table: dict, row_pred: Callable[[str], bool],
         if row_pred(label):
             # 행 이름을 이루는 칸은 값이 아니다 — 이름 속 숫자("\\pi_{0.5} + UGVS"·"DINOv2-G 1.1B")를 성적으로 읽으면 "성공률 0.5" 가 카드에 나간다
             # (2026-12-23, 첫 칸 머리가 벤치마크 이름인 2612.34207 표 2).
-            values = next((c for c, text in enumerate(grid[r]) if _numeric_cell(text) or text.lower() in _MISSING), len(grid[r]))
+            values = next((c for c, text in enumerate(grid[r]) if _value_start(text)), len(grid[r]))
             for c, path in columns:
                 text = grid[r][c]
                 if c < values and _NAME_START.match(text):

@@ -161,11 +161,11 @@ def test_table_that_measures_something_else_does_not_borrow_the_metric_of_the_te
     """이 테스트가 무엇을 망가뜨리면 실패하는가: 설명문이 데이터 통계·저장 공간·설정값·속도라고 밝힌 표의 칸을 본문 지표(nDCG@10)로 저장하면 실패한다
     (2612.34253 표 1·6, 2612.30082 표 4). 설명문이 그렇게 말하지 않으면 예전처럼 본문 지표를 잇는다 — 둘째 단언이 그쪽을 지킨다."""
     context = "We report nDCG@10 on BrowseComp."
-    table = lambda text: {"id": "S4.T1", "caption": text, "header_rows": 1, "grid": [["Method", "BrowseComp"], ["BM25", "830"], ["Ours", "912"]]}
+    table = lambda text: {"id": "S4.T1", "caption": text, "header_rows": 1, "grid": [["Method", "BrowseComp"], ["BM25", "83.0"], ["Ours", "91.2"]]}
     assert _values(table(caption), ["BrowseComp"], context) == []
     for normal in ("Main results on BrowseComp", "Table 1: Main results on BrowseComp. Inference time excludes failed runs.",
                    "Main results on GAIA. Latency is in the appendix."):
-        assert [v for _, m, v in _values(table(normal), ["BrowseComp"], context) if "nDCG" in m] == [830.0, 912.0]
+        assert [v for _, m, v in _values(table(normal), ["BrowseComp"], context) if "nDCG" in m] == [83.0, 91.2]
 
 
 def test_caption_lead_sentence_and_its_metric():
