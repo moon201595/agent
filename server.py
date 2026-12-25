@@ -209,6 +209,7 @@ _s2_pacer = http_client._s2_pacer
 
 # 외부 API 어댑터도 http_client 가 소유한다(2026-09-04) — MCP 와 무관한
 # 순수 HTTP 어댑터라 trend_report 같은 분석 모듈이 server 를 거칠 이유가 없다.
+_error = http_client.error_json
 _http_error_to_message = http_client.http_error_to_message
 _s2_citation_graph = http_client.s2_citation_graph
 _parse_arxiv_feed = http_client.parse_arxiv_feed
@@ -365,13 +366,6 @@ async def ensure_images_extracted(arxiv_id: str) -> Path:
         # (갤러리가 비어 보이는 것으로 실패가 드러나므로 사람이 알아챌 수 있다.)
         pass
     return out_dir
-
-
-def _error(msg: str, hint: str = "") -> str:
-    payload = {"error": msg}
-    if hint:
-        payload["hint"] = hint
-    return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
 def _pdf_size_limit_error() -> ValueError:

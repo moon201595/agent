@@ -224,20 +224,29 @@ async def throttled_s2_get(
     return await with_retry(once, "Semantic Scholar", max_wait=max_wait)
 
 
+def error_json(msg: str, hint: str = "") -> str:
+    """도구가 돌려주는 오류 응답의 모양. 2026-09-04 분리 때 server 에만 남아, 실제 429·시간 초과에서
+    안내 대신 NameError 가 났다(§302) — 쓰는 쪽과 같은 모듈에 둔다."""
+    payload = {"error": msg}
+    if hint:
+        payload["hint"] = hint
+    return json.dumps(payload, ensure_ascii=False, indent=2)
+
+
 def http_error_to_message(e: Exception, service: str) -> str:
     if isinstance(e, httpx.HTTPStatusError):
         code = e.response.status_code
         if code == 429:
-            return _error(
+            return error_json(
                 f"{service} 요청 한도 초과 (429)",
                 "잠시 후 재시도. Semantic Scholar는 S2_API_KEY 환경변수로 키를 등록하면 한도가 완화됨.",
             )
         if code == 404:
-            return _error(f"{service}에서 대상을 찾을 수 없음 (404)", "ID·질의를 확인할 것.")
-        return _error(f"{service} 요청 실패 (HTTP {code})")
+            return error_json(f"{service}에서 대상을 찾을 수 없음 (404)", "ID·질의를 확인할 것.")
+        return error_json(f"{service} 요청 실패 (HTTP {code})")
     if isinstance(e, httpx.TimeoutException):
-        return _error(f"{service} 응답 시간 초과", "네트워크 상태 확인 후 재시도.")
-    return _error(f"{service} 처리 중 예기치 못한 오류: {type(e).__name__}: {e}")
+        return error_json(f"{service} 응답 시간 초과", "네트워크 상태 확인 후 재시도.")
+    return error_json(f"{service} 처리 중 예기치 못한 오류: {type(e).__name__}: {e}")
 
 
 async def s2_citation_graph(arxiv_id: str, limit: int, edge: str) -> str:

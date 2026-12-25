@@ -117,6 +117,30 @@ def test_citation_graph_returns_edge_label(monkeypatch):
     assert out["edge"] == "references"
 
 
+def _http_failure(kind):
+    req = httpx.Request("GET", "https://example.invalid")
+    if kind == "timeout":
+        return httpx.ReadTimeout("느림", request=req)
+    return httpx.HTTPStatusError("x", request=req, response=httpx.Response(kind, request=req))
+
+
+@pytest.mark.parametrize("kind,word", [(429, "한도 초과"), (404, "찾을 수 없음"), (500, "HTTP 500"), ("timeout", "시간 초과")])
+def test_search_failure_returns_guidance_not_nameerror(monkeypatch, kind, word):
+    """§302 — 오류 문구 함수가 다른 모듈에만 있어 실제 실패 때 NameError 가 났다. 부르는 네 경로를 실제로 태운다.
+    fetch_paper 는 매일 아침 본문 수집이 쓴다 — 오류 JSON 이 와야 초록 경로와 arXiv 장애 차단이 돈다."""
+    async def fail(*a, **k):
+        raise _http_failure(kind)
+
+    monkeypatch.setattr(server, "_throttled_s2_get", fail)
+    monkeypatch.setattr(server, "_throttled_arxiv_get", fail)
+    monkeypatch.setattr(http_client, "throttled_s2_get", fail)
+    for call in (server.s2_search_papers(server.S2SearchInput(query="q")),
+                 server.arxiv_search_papers(server.ArxivSearchInput(query="q")),
+                 server._s2_citation_graph("2608.1", 10, "references"),
+                 server.fetch_paper(server.FetchPaperInput(arxiv_id="2608.99999"))):
+        assert word in json.loads(asyncio_run(call))["error"]
+
+
 class _BatchClient:
     """fetch_s2_tldrs 는 _throttled_s2_get 이 아니라 client.post 를 직접 쓴다
     (/paper/batch 는 POST 라서). 스로틀 구현이 세 벌인 것과 같은 결의 흔적이다."""

@@ -1330,8 +1330,11 @@ async def shared_references(
             break
         try:
             raw = await http_client.s2_citation_graph(row["arxiv_id"], limit, "references")
-            refs = json.loads(raw).get("papers") or []
+            data = json.loads(raw)
+            refs = data.get("papers") or []
         except Exception:  # noqa: BLE001
+            continue
+        if data.get("error"):       # 조회 실패도 JSON 으로 온다 — 조회한 편수에 세지 않는다(§302)
             continue
         examined += 1
         # 같은 논문 안에서 같은 참고문헌이 두 번 세지지 않게 제목으로 유일화
@@ -1449,8 +1452,11 @@ async def frontier_papers(
             break
         try:
             raw = await http_client.s2_citation_graph(seed, limit, "citations")
-            citing = json.loads(raw).get("papers") or []
+            data = json.loads(raw)
+            citing = data.get("papers") or []
         except Exception:  # noqa: BLE001
+            continue
+        if data.get("error"):
             continue
         examined += 1
         for p in citing:

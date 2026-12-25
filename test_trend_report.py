@@ -214,6 +214,26 @@ def test_lookup_failure_does_not_break_the_report(monkeypatch):
     assert scan.shared == [] and scan.examined == 0 and scan.targets == 1
 
 
+def test_error_reply_is_not_counted_as_examined(monkeypatch):
+    """실패가 예외가 아니라 {"error": ...} 로 온다(§302) — 조회한 편수에 세면 표본 크기가 거짓이 된다."""
+    import json
+
+    async def fake(aid, limit, edge):
+        return json.dumps({"error": "Semantic Scholar 요청 한도 초과 (429)"} if aid == "1" else {"papers": [{"title": "Base"}]})
+
+    monkeypatch.setattr(trend_report.http_client, "s2_citation_graph", fake)
+    scan = asyncio.run(trend_report.shared_references(None, [_row("1"), _row("2")]))
+    assert (scan.examined, scan.targets, list(scan.by_paper)) == (1, 2, ["2"])
+
+
+def test_frontier_error_reply_is_not_counted_as_examined(monkeypatch):
+    async def fake(aid, limit, edge):
+        return '{"error": "Semantic Scholar 응답 시간 초과"}'
+
+    monkeypatch.setattr(trend_report.http_client, "s2_citation_graph", fake)
+    assert asyncio.run(trend_report.frontier_papers(None, [("T", 2)], {"T": "1706.03762"})) == ([], 0)
+
+
 def test_report_states_the_sample_when_partial():
     rows = [_row(str(i)) for i in range(10)]
     text = trend_report.format_report(rows, [], PROFILE,
