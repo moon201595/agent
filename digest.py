@@ -1601,6 +1601,13 @@ WINDOW_SHARE_MIN_PP = 0.5      # 비율 변화가 이보다 작으면 상승·�
 WINDOW_MOVES_MAX = 8           # 상승·하락 합쳐 변화 폭이 큰 순으로 — 편수 기준일 때의 상위 8개와 같은 분량
 
 
+def _no_compare_line(mv: dict) -> str:
+    """증감을 안 낸 까닭 한 줄. 평문·HTML 이 같이 쓰고 `saved_digest` 가 되읽는다."""
+    if mv.get("collection_changed"):
+        return f"{mv['collection_changed']} 에 논문 검색 방식이 바뀌어 증감을 내지 않았다."
+    return f"직전 {mv.get('days', 7)}일에는 관측이 없어 증감을 내지 않았다."
+
+
 def _window_moves(mv: dict) -> tuple[list, list]:
     """(상승, 하락) — 행은 (키워드, 이번 편수, 직전 편수, 이번 비율 %, 비율 변화 %p).
 
@@ -1656,7 +1663,7 @@ def _window_html(scan_result: dict) -> str:
         out += (f'<p style="background-color:{_PAPER_BG};color:{_INK};font-size:13px;margin:0;">'
                 f'관련 논문 <b>{now_n}편</b> <span style="color:{_MUTED};">· 관측일 {d_now}일</span></p>'
                 f'<p style="background-color:{_PAPER_BG};color:{_MUTED};font-size:12px;margin:0;">'
-                f'직전 {days}일에는 관측이 없어 증감을 내지 않았다.</p>')
+                f'{_no_compare_line(mv)}</p>')
     up_html = (head("상승") + "".join(move_row(*row) for row in up)) if up else ""
     down_html = (head("하락") + "".join(move_row(*row) for row in down)) if down else ""
     if up_html and down_html:
@@ -2414,7 +2421,7 @@ def _window_section(scan_result: dict) -> list[str]:
         lines.append(f"   관측일 {d_now}일 / 직전 {d_prev}일")
     else:
         lines.append(f"   관련 논문 {now_n}편 · 관측일 {d_now}일")
-        lines.append(f"   직전 {days}일에는 관측이 없어 증감을 내지 않았다.")
+        lines.append(f"   {_no_compare_line(mv)}")
 
     def move_lines(rows: list, arrow: str) -> list[str]:
         width = max((len(r[0]) for r in rows), default=0)

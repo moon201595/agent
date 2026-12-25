@@ -143,6 +143,24 @@ def emerging_terms(rows: list[sqlite3.Row], profile: dict,
     return [(g, now[g], prev.get(g, 0)) for g in ranked[:top_n]]
 
 
+def collection_changed_at(db: Path, profile_id: str, start: datetime, end: datetime) -> datetime | None:
+    """그 구간 안에서 S2 검색이 묶음 방식으로 처음 바뀐 시각. 구간 밖에서 바뀌었거나 안 바뀌었으면 None.
+
+    2026-12-25(§305) 비교: 묶음 방식은 같은 창에서 적격 후보를 2~6배 데려온다. 바뀐 날이 두 구간에 걸리면 새로 보이게 된 옛 논문까지
+    "이번 주 최초 발견"으로 들어와, 분야가 아니라 우리 검색이 움직인 것을 상승·하락으로 읽게 된다. 비율로 봐도 출처 구성이 달라 마찬가지다."""
+    import s2_delta
+    with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as con, con:
+        first = con.execute("SELECT MIN(started_at) FROM search_runs WHERE profile_id=? AND source='s2' AND query LIKE ?",
+                            (profile_id, s2_delta.BUNDLE_QUERY_PREFIX + "%")).fetchone()[0]
+        # 처음부터 묶음으로 시작한 프로필은 바뀐 적이 없다.
+        before = first and con.execute("SELECT 1 FROM search_runs WHERE profile_id=? AND source='s2' AND started_at < ? LIMIT 1",
+                                       (profile_id, first)).fetchone()
+    if not before:
+        return None
+    at = datetime.fromisoformat(first)
+    return at if start <= at < end else None
+
+
 def window_movement(db: Path, profile: dict, days: int = 7,
                     end: datetime | None = None,
                     top_keywords: int = 8, top_terms: int = 6) -> dict | None:
@@ -154,10 +172,11 @@ def window_movement(db: Path, profile: dict, days: int = 7,
 
     **직전 구간에 관측이 없으면 증감을 만들어내지 않는다.** 2026-09-18 실측: team_robot·team_vision 은
     수집 이력이 9/16 하루, team_agent 는 9/15~18 나흘뿐이라 직전 7일이 통째로 비어 있다. 그대로 빼면
-    모든 키워드가 0 에서 솟은 것처럼 보인다 — `comparable` 이 그 자리를 막는다(규칙 7).
+    모든 키워드가 0 에서 솟은 것처럼 보인다 — `comparable` 이 그 자리를 막는다(규칙 7). 두 구간 안에서 검색 방식이 바뀐 때도 같다
+    (`collection_changed_at`) — 그때는 `collection_changed` 에 바뀐 날(KST)을 싣는다.
 
     반환: {"days", "window", "previous", "papers", "days_covered", "comparable",
-           "keywords": [(키워드, 이번, 직전)], "terms": [(용어, 이번, 직전)]}
+           "collection_changed", "keywords": [(키워드, 이번, 직전)], "terms": [(용어, 이번, 직전)]}
     관측이 아예 없으면 None.
     """
     end = end or datetime.now(timezone.utc)
@@ -173,7 +192,8 @@ def window_movement(db: Path, profile: dict, days: int = 7,
         return len({(r.get("first_seen") or "")[:10] for r in rows if r.get("first_seen")})
 
     days_now, days_prev = covered(this_rows), covered(prev_rows)
-    comparable = days_prev > 0
+    changed = collection_changed_at(db, profile["profile_id"], previous, end)
+    comparable = days_prev > 0 and changed is None
     now_c = keyword_counts(this_rows, profile)
     prev_c = keyword_counts(prev_rows, profile) if comparable else Counter()
 
@@ -196,6 +216,7 @@ def window_movement(db: Path, profile: dict, days: int = 7,
             "papers": (len(this_rows), len(prev_rows)),
             "days_covered": (days_now, days_prev),
             "comparable": comparable,
+            "collection_changed": changed.astimezone(_READER_TZ).strftime("%Y-%m-%d") if changed else None,
             "keywords": keywords,
             # 메일의 상승·하락은 비율 변화로 가른다(digest._window_moves, 2026-10-22). 위 `keywords` 는 편수 차이로 거르고 자른 것이라
             # 편수가 같아도 비율이 크게 변한 키워드가 빠진다(Codex 검토 재현: 10%→20% 가 사라짐) — 전체 셈을 따로 넘긴다.
@@ -1637,6 +1658,9 @@ async def build(db: Path, profile: dict, client: httpx.AsyncClient | None = None
         report = report.replace("처리한 논문", "처음 발견한 관련 논문", 1)
         scope.append("   기준 : 최초 발견일 · 두 기간 모두 현재 프로필로 채점 · 발표량 증감이 아니다.")
         scope.append("   ※ 검색 설정·출처 장애·색인 지연이 달라질 수 있어 분야 전체의 성장·쇠퇴로 해석하지 않는다.")
+        changed = collection_changed_at(db, profile["profile_id"], previous, end)
+        if changed:
+            scope.append(f"   ⚠ {changed.astimezone(_READER_TZ):%Y-%m-%d} S2 검색 방식 변경 — 아래 지난주 대비 증감은 분야의 변화가 아니다.")
         runs, missing = [], []
         for label, lo, hi in (("이번", start, end), ("이전", previous, start)):
             got = collection_rows(db, profile["profile_id"], lo, hi)

@@ -23,12 +23,17 @@ DOI 를 갖고 있어서**(실측) 기존 fetch_pdf_from_url 경로로 본문까
 S2 검색은 arXiv 처럼 정확 필드 매칭이 아니라 관련도 매칭이라 결과가 헐겁다.
 정밀도는 profile_scoring 의 단어 경계 정규식이 뒤에서 회수한다 — 이 모듈은
 후보를 넓게 가져오는 역할만 한다.
+
+**2026-12-25 부터 주 경로는 대량 검색(`/paper/search/bulk`)이다**(`find_new_papers`, §305). 위의 관련도 검색은 키워드마다 100편씩 3번을 불러,
+12월 429 가 절반이었고 키워드 214회 중 94회가 한 편도 못 받았다. 대량 검색은 핵심 키워드 전부를 구(phrase)로 묶어 한 번에 1,000편을 준다.
+관련도 검색은 하루 한 번만 남긴다 — 우리 키워드에 **안 걸리는** 논문은 거기서만 오고, 새 키워드 후보(term_discovery)가 그걸 먹고 산다.
 """
 
 from __future__ import annotations
 
 import http_client
 import profile_scoring
+import re
 import research_profile
 import time
 from datetime import datetime
@@ -139,7 +144,7 @@ class KeywordSearch:
     # 시간 예산이 끝난 것이었다. 원인이 다르면 처방도 다르다(페이지 상한은
     # 우리가 정한 값이고, 예산 소진은 S2 가 나쁜 날이다). 안 가른 채로 두면
     # 로그를 읽고 엉뚱한 걸 고치게 된다.
-    reason: str | None = None   # 'page_cap' | 'budget' | 'offset_ceiling' | 'page_failure' 
+    reason: str | None = None   # 'page_cap' | 'budget' | 'offset_ceiling' | 'page_failure' | 'rate_limited'
 
 
 async def search_keyword_since(
@@ -220,8 +225,9 @@ async def search_keyword_since(
 async def find_new_papers_since(
     client: httpx.AsyncClient, keywords: list[str], since: datetime, until: datetime,
     limit: int = PER_KEYWORD_LIMIT, budget_s: float = SEARCH_BUDGET_SECONDS,
+    max_pages: int = MAX_PAGES_PER_KEYWORD,
 ) -> dict:
-    """핵심 키워드 전부로 창을 훑어 합친 결과. **시간 예산 안에서만.**
+    """키워드마다 관련도 검색으로 창을 훑어 합친 결과. **시간 예산 안에서만.**
 
     arXiv 쪽 find_new_papers_since 와 **모양을 맞춘다** — 호출부가 두 소스를
     같은 방식으로 다룰 수 있어야 한다(status/papers/query).
@@ -256,7 +262,7 @@ async def find_new_papers_since(
         # 예산을 통째로 넘기지 못하게(§8-34).
         remaining = budget_s - (time.monotonic() - started)
         found = await search_keyword_since(client, keyword, since, until, limit,
-                                           max_wait=max(remaining, 0.0))
+                                           max_wait=max(remaining, 0.0), max_pages=max_pages)
         if found is None:          # 실패 — 결과 0건과 구분한다
             failed += 1
             per_keyword.append({"keyword": keyword, "status": "failed", "returned": 0, "reason": None})
@@ -278,7 +284,7 @@ async def find_new_papers_since(
             else:
                 blocked += 1
             why = {
-                "page_cap": f"페이지 상한({MAX_PAGES_PER_KEYWORD}쪽)까지 받았다 — 우리가 정한 범위다",
+                "page_cap": f"페이지 상한({max_pages}쪽)까지 받았다 — 우리가 정한 범위다",
                 "budget": "시간 예산이 끝나 남은 쪽을 못 받았다",
                 "offset_ceiling": "S2 offset 상한(1000)에 걸렸다",
                 "page_failure": "뒤 페이지가 실패해 앞쪽만 살렸다",
@@ -328,6 +334,135 @@ async def find_new_papers_since(
         "keywords_truncated": truncated,
         "keywords_capped": capped,
         "keywords_blocked": blocked,
+        "per_keyword": per_keyword,
+    }
+
+
+# ── 대량 검색 (2026-12-25, §305)
+#
+# 실측(12/24 회차와 같은 창·같은 프로필): 에이전트 54개 키워드를 묶어 4번 불러 3,765편을 다 받았고, 그날 관련도 검색이 찾은 적격 411편 중
+# 410편이 거기 있었다. 관련도 순위는 없지만 순위는 어차피 profile_scoring 이 매긴다.
+S2_BULK_API = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
+
+# 한 번에 1,000편. 21일 창 실측이 가장 큰 프로필에서 3,765편이다. 최신순이라 상한에 걸려도 잘리는 것은 가장 오래된 쪽이다.
+MAX_BULK_PAGES = 5
+
+# scan_runs.seed_attempts 에 남기는 이름. 시드가 아니라서 seeds_last_tried 의 차례 계산에는 영향이 없다.
+BUNDLE_LABEL = "(핵심 키워드 묶음)"
+
+# search_runs.query 의 머리. `trend_report.collection_changed_at` 이 이걸로 옛 방식(S2 keywords×N)과 가른다 — 시드가 그대로라 지문은 안 바뀐다.
+BUNDLE_QUERY_PREFIX = "S2 bulk"
+
+# 대량 검색의 연산자(+ | - " * ( ) ~). 구 안에서도 붙임표는 부정으로 읽힐 수 있어 공백으로 바꾼다 — 매처도 둘을 같게 본다.
+_BULK_OPERATORS = re.compile(r'[-+|"*()~‐-―]+')
+
+
+def bundle_query(keywords: list[str]) -> str:
+    """핵심 키워드 전부를 구로 묶은 OR 질의. 표기 목록은 매처와 같은 표(`profile_scoring.notations`)를 쓴다 — 다르면 채점은 잡는데
+    검색이 안 데려오는 논문이 생긴다. 묶음 키워드("VLA + pruning")는 채점 전용이라 뺀다."""
+    phrases: dict[str, None] = {}
+    for kw in keywords:
+        if profile_scoring.is_compound(kw):
+            continue
+        for name in profile_scoring.notations(kw):
+            phrase = " ".join(_BULK_OPERATORS.sub(" ", name).lower().split())
+            if phrase:
+                phrases.setdefault(phrase)
+    return " | ".join(f'"{p}"' for p in phrases)
+
+
+async def search_bundle_since(
+    client: httpx.AsyncClient, keywords: list[str], since: datetime, until: datetime,
+    max_wait: float | None = None, max_pages: int = MAX_BULK_PAGES,
+) -> KeywordSearch | None:
+    """핵심 키워드 묶음으로 창 안의 논문을 최신순으로 받는다. 예외를 올리지 않는다.
+
+    None 은 "이 경로가 고장났다"(400·5xx·모양이 다른 응답)이고 부르는 쪽이 관련도 검색으로 돌아간다. 429 로 첫 쪽도 못 받은 것은 None 이
+    아니라 reason="rate_limited" 다 — 한도는 모든 엔드포인트가 함께 쓰므로 돌아가 봐야 같은 벽이고, 기다리는 시간만 두 배가 된다."""
+    query = bundle_query(keywords)
+    if not query:
+        return None
+    papers: list[dict] = []
+    total: int | None = None
+    token: str | None = None
+    deadline = None if max_wait is None else time.monotonic() + max_wait
+    for page in range(max_pages):
+        remaining = None if deadline is None else max(deadline - time.monotonic(), 0.0)
+        if page and remaining is not None and remaining <= 0:
+            return KeywordSearch(papers, total, True, "budget")
+        params = {"query": query, "publicationDateOrYear": _window(since, until), "fields": _FIELDS, "sort": "publicationDate:desc"}
+        if token:
+            params["token"] = token
+        try:
+            resp = await http_client.throttled_s2_get(client, params, http_client.s2_headers(), url=S2_BULK_API,
+                                                      max_wait=remaining, steady=True)
+            payload = resp.json()
+            items = payload["data"] or []
+            found = [p for p in (_to_paper(i) for i in items) if p]
+        except Exception as e:  # noqa: BLE001 — 한 소스의 실패가 스캔을 죽이면 안 된다
+            limited = isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429
+            print(f"  [경고] S2 묶음 검색 실패({page + 1}번째 요청): {type(e).__name__}{' 429' if limited else ''}"
+                  + (f" — 앞 {len(papers)}편은 살린다" if papers else ""), flush=True)
+            if page:
+                return KeywordSearch(papers, total, True, "page_failure")
+            return KeywordSearch([], None, True, "rate_limited") if limited else None
+        papers += found
+        if total is None and isinstance(payload.get("total"), int):
+            total = payload["total"]
+        token = payload.get("token")
+        if not token or not items:
+            return KeywordSearch(papers, total, False)
+    return KeywordSearch(papers, total, True, "page_cap")
+
+
+async def find_new_papers(
+    client: httpx.AsyncClient, topics: list[str], seeds: list[str], since: datetime, until: datetime,
+    budget_s: float = SEARCH_BUDGET_SECONDS,
+) -> dict:
+    """일일 스캔의 S2 검색. ① 핵심 키워드 묶음 ② 남은 예산으로 관련도 검색 한 번(`seeds` 맨 앞 하나). 모양은 find_new_papers_since 와 같다.
+
+    ②는 논문을 더 찾으려는 것이 아니라 **우리 키워드 밖**을 보려는 것이다. 묶음은 아는 말이 든 논문만 데려오므로, 이걸 빼면 새 키워드 후보의
+    재료가 끊긴다. 그래서 ②의 실패는 status 를 바꾸지 않고 per_keyword 에만 남긴다."""
+    started = time.monotonic()
+    bundle = await search_bundle_since(client, topics, since, until, max_wait=budget_s)
+    if bundle is None:
+        print("  [S2] 묶음 검색을 못 써 키워드별 검색으로 돌아간다", flush=True)
+        return await find_new_papers_since(client, seeds, since, until)
+    status = {None: "done", "page_cap": "done", "rate_limited": "failed"}.get(bundle.reason, "partial")
+    capped = int(bundle.reason == "page_cap")
+    per_keyword = [{"keyword": BUNDLE_LABEL, "status": "failed" if status == "failed" else "partial" if bundle.truncated else "done",
+                    "returned": len(bundle.papers), "total": bundle.total, "reason": bundle.reason}]
+    if bundle.truncated and status != "failed":
+        print(f"  [S2] 묶음 검색 — 전체 {bundle.total}편 중 최신 {len(bundle.papers)}편({bundle.reason})", flush=True)
+    papers: list[dict] = []
+    seen: dict[str, dict] = {}
+    for paper in bundle.papers:
+        if seen.setdefault(research_profile.paper_key(paper), paper) is paper:
+            papers.append(paper)
+
+    explore = seeds[:1]
+    left = budget_s - (time.monotonic() - started)
+    if explore and (left <= 0 or status == "failed"):
+        per_keyword.append({"keyword": explore[0], "status": "not_attempted", "returned": 0, "reason": "budget"})
+    elif explore:
+        extra = await find_new_papers_since(client, explore, since, until, budget_s=left, max_pages=1)
+        per_keyword += extra.get("per_keyword") or []
+        for paper in extra["papers"]:
+            key = research_profile.paper_key(paper)
+            if key in seen:
+                seen[key]["s2_seeds"] = paper.get("s2_seeds")
+            else:
+                seen[key] = paper
+                papers.append(paper)
+    return {
+        "papers": papers,
+        "status": status,
+        "query": f"{BUNDLE_QUERY_PREFIX} 핵심 키워드×{len(topics)} + 탐색×{len(explore)} {_window(since, until)}" + (" capped×1" if capped else ""),
+        "keywords_failed": int(status == "failed"),
+        "keywords_searched": 1,
+        "keywords_truncated": int(bundle.truncated),
+        "keywords_capped": capped,
+        "keywords_blocked": int(status != "done"),
         "per_keyword": per_keyword,
     }
 

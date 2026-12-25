@@ -43,7 +43,7 @@ import s2_delta
 import selection
 from run_profile_scan import _arxiv_query_from_core_topics
 
-SHADOW_VERSION = "shadow-v1"
+SHADOW_VERSION = "shadow-v2"     # v2(2026-12-25, §305): S2 핵심 키워드 묶음 검색을 두 팔에 넣는다
 DEFAULT_WINDOW_DAYS = 7
 SHADOW_BUDGET_S = 300.0          # 팔 하나가 아니라 실험 전체
 # 일일 스캔과 **같은** 페이지 상한 — 작게 잡으면(처음엔 6) 합집합 손실이 과장된다: 첫 저장 실험에서
@@ -68,7 +68,7 @@ def _ddl(con: sqlite3.Connection) -> None:
         " api_calls    INTEGER NOT NULL,"
         " seconds      REAL NOT NULL,"
         " status       TEXT NOT NULL,"   # done | partial | failed
-        " partial_reason TEXT,"          # partial 의 원인 — s2_budget | arxiv_budget | s2_partial | arxiv_partial
+        " partial_reason TEXT,"          # partial 의 원인 — s2_bundle | s2_budget | arxiv_budget | s2_partial | arxiv_partial
         " error        TEXT,"            # failed 의 예외 요약
         " policy_version TEXT NOT NULL," # research_profile.RANK_POLICY_VERSION — 다른 매처 정책의 실험은 안 붙는다
         " version      TEXT NOT NULL)"
@@ -90,26 +90,33 @@ def arms_for(before: dict, after: dict) -> dict:
         "candidate": {"seeds": sorted(a_seeds), "arxiv_query": a_q},
         "seed_changed": sorted(b_seeds) != sorted(a_seeds),
         "arxiv_query_changed": b_q != a_q,
+        "bundle_topics": sorted(set(before.get("core_topics") or []) | set(after.get("core_topics") or [])),
         "seeds_removed": sorted(set(b_seeds) - set(a_seeds)),
         "seeds_added": sorted(set(a_seeds) - set(b_seeds)),
     }
 
 
 async def _search(client: httpx.AsyncClient, arms: dict, since: datetime, until: datetime,
-                  budget_s: float) -> tuple[dict, dict, str, str | None]:
-    """시드별·질의별 결과를 한 번씩만 모은다. returns (seed→papers, query→papers, status, partial_reason).
+                  budget_s: float) -> tuple[dict, dict, list[dict], str, str | None]:
+    """시드별·질의별 결과를 한 번씩만 모은다. returns (seed→papers, query→papers, 묶음 papers, status, partial_reason).
+    S2 묶음은 두 팔 키워드의 **합집합으로 한 번** 부르고, 어느 팔의 몫인지는 매처가 가른다(`_arm_papers`) — 일일 스캔이 묶음으로 받는 논문을
+    빼고 견주면 시드 하나의 손실이 부풀려진다(arXiv 를 두 팔에 공유하는 것과 같은 이유).
     SHADOW_BUDGET_S 는 **실험 전체**의 계약이다 — S2 는 남은 시간을 넘기고, arXiv 는 예산을 안 받으므로
     바깥에서 `asyncio.wait_for(left)` 로 자른다(외부 검토 2026-09-12: 선언만 있고 강제가 없었다)."""
     deadline = time.monotonic() + budget_s
     seed_results: dict[str, list[dict]] = {}
     status, why = "done", None
+    found = await s2_delta.search_bundle_since(client, arms["bundle_topics"], since, until, max_wait=budget_s)
+    bundle = found.papers if found else []
+    if found is None or (found.truncated and found.reason != "page_cap"):
+        status, why = "partial", "s2_bundle"
     all_seeds = sorted(set(arms["baseline"]["seeds"]) | set(arms["candidate"]["seeds"]))
     for seed in all_seeds:
         left = deadline - time.monotonic()
         if left <= 0:
             status, why = "partial", why or "s2_budget"
             break
-        res = await s2_delta.find_new_papers_since(client, [seed], since, until, budget_s=left)
+        res = await s2_delta.find_new_papers_since(client, [seed], since, until, budget_s=left, max_pages=1)   # 일일 탐색과 같은 한 쪽
         seed_results[seed] = res.get("papers") or []
         if res.get("status") != "done":
             status, why = "partial", why or "s2_partial"
@@ -132,11 +139,11 @@ async def _search(client: httpx.AsyncClient, arms: dict, since: datetime, until:
         query_results[q] = res.get("papers") or []
         if res.get("status") != "done":
             status, why = "partial", why or "arxiv_partial"
-    return seed_results, query_results, status, why
+    return seed_results, query_results, bundle, status, why
 
 
-def _arm_papers(arm: dict, seed_results: dict, query_results: dict) -> list[dict]:
-    papers: list[dict] = []
+def _arm_papers(arm: dict, seed_results: dict, query_results: dict, bundle: list[dict] = (), profile: dict | None = None) -> list[dict]:
+    papers: list[dict] = [dict(p) for p in bundle if profile_scoring.raw_hits(p, profile)["core_hits"]]
     for seed in arm["seeds"]:
         for p in seed_results.get(seed, []):
             papers.append({**p, "s2_seeds": sorted(set(p.get("s2_seeds") or []) | {seed})})
@@ -201,14 +208,14 @@ async def run_shadow(db: Path, profile_id: str, before: dict, after: dict,
     error = None
     with scope:
         try:
-            seed_results, query_results, status, why = await _search(client, arms, since, now, budget_s)
+            seed_results, query_results, bundle, status, why = await _search(client, arms, since, now, budget_s)
         except Exception as e:  # noqa: BLE001 — 실험 실패는 실패로 남긴다
-            seed_results, query_results, status, why = {}, {}, "failed", None
+            seed_results, query_results, bundle, status, why = {}, {}, [], "failed", None
             error = f"{type(e).__name__}: {str(e)[:200]}"
     seconds = time.monotonic() - started
     calls = scope.total()
-    base = _measure(_arm_papers(arms["baseline"], seed_results, query_results), before, k, arms["baseline"]["seeds"])
-    cand = _measure(_arm_papers(arms["candidate"], seed_results, query_results), after, k, arms["candidate"]["seeds"])
+    base = _measure(_arm_papers(arms["baseline"], seed_results, query_results, bundle, before), before, k, arms["baseline"]["seeds"])
+    cand = _measure(_arm_papers(arms["candidate"], seed_results, query_results, bundle, after), after, k, arms["candidate"]["seeds"])
     metrics = {"baseline": {kk: v for kk, v in base.items() if kk not in ("keys", "eligible_keys")},
                "candidate": {kk: v for kk, v in cand.items() if kk not in ("keys", "eligible_keys")},
                "diff": compare(base, cand, k), "k": k, "window_days": window_days,

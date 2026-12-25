@@ -147,7 +147,7 @@ async def scan_profile(
     # **지문은 소스마다 다르다**(2026-09-09, §8-79). 각 소스는 자기가 실제로
     # 던진 질의로만 과거를 봤으므로, "질의가 바뀌었나"도 그 질의 기준으로
     # 물어야 한다. arXiv 는 core_topics 전부를 OR 로 묶으니 core 지문이고,
-    # S2 는 시드만 던지니 시드 지문이다. 하나로 합쳐 두면 **시드를 바꿔도
+    # S2 는 시드 지문이다(2026-12-25 부터는 core 묶음도 던지지만, S2 창은 이력과 무관하게 늘 최근 21일이라 지문이 창을 안 바꾼다). 하나로 합쳐 두면 **시드를 바꿔도
     # S2 커서가 리셋되지 않아 새 시드가 과거를 영영 못 본다** — §8-21 이
     # core 에서 막았던 사고가 시드에서 그대로 재발한다.
     #
@@ -235,8 +235,9 @@ async def scan_profile(
     # 한쪽만 바뀌었을 때 창과 실제 질의가 어긋난다.
     if s2_keywords:
         try:
-            s2_result = await s2_delta.find_new_papers_since(
-                client, s2_keywords, s2_since, until,
+            # 핵심 키워드 묶음 한 번 + 탐색 한 번(2026-12-25, §305). 그전엔 시드마다 3번이라 예산 300초가 거의 매일 모자랐다.
+            s2_result = await s2_delta.find_new_papers(
+                client, topics, s2_keywords, s2_since, until,
             )
         except Exception as e:  # noqa: BLE001 — arXiv 쪽과 대칭이어야 한다
             s2_status = "failed"
@@ -253,7 +254,7 @@ async def scan_profile(
                 db_path, profile_id, "s2", s2_result["query"], s2_since, until,
                 s2_status, len(s2_papers), signature=s2_signature,
             )
-            print(f"  [S2] 키워드 {len(s2_keywords)}개 → {len(s2_papers)}편 "
+            print(f"  [S2] 핵심 키워드 {len(topics)}개 묶음 → {len(s2_papers)}편 "
                   f"(arXiv 밖 {sum(1 for x in s2_papers if not x.get('arxiv_id'))}편)")
 
     # **둘 다 죽었으면 그때는 올린다.** 그건 일시적 혼잡이 아니라 우리가

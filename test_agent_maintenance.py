@@ -580,7 +580,11 @@ def test_shadow_search_runs_only_for_search_term_changes_and_is_recorded(world, 
     monkeypatch.setattr(am, "shadow_of", am._real_shadow_of)      # conftest 스텁 해제 — 원 함수는 conftest 가 보관해 둔다
     calls = []
 
-    async def fake_s2(client, keywords, since, until, limit=100, budget_s=300.0):
+    async def fake_bundle(client, keywords, since, until, max_wait=None, max_pages=5):
+        return s2_delta.KeywordSearch([], 0, False)
+    monkeypatch.setattr(s2_delta, "search_bundle_since", fake_bundle)
+
+    async def fake_s2(client, keywords, since, until, limit=100, budget_s=300.0, max_pages=3):
         calls.append(("s2", tuple(keywords)))
         return {"papers": [{"arxiv_id": "s1", "title": "tactile skin robot manipulation", "abstract": "", "published": "2026-09-10T00:00:00Z",
                             "source": "s2", "s2_seeds": list(keywords)}], "status": "done"}

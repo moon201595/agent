@@ -196,7 +196,8 @@ def test_overview_skips_unrequested_term_mining(monkeypatch, tmp_path):
     def refuse(*a, **kw):
         pytest.fail('요청하지 않은 용어 계산')
     monkeypatch.setattr(trend_report, 'emerging_terms', refuse)
-    assert trend_report.window_movement(tmp_path / 'unused', {}, top_terms=0)['terms'] == []
+    monkeypatch.setattr(trend_report, 'collection_changed_at', lambda *a: None)     # DB 없이 셈만 본다(2026-12-25, §305)
+    assert trend_report.window_movement(tmp_path / 'unused', {'profile_id': 'p'}, top_terms=0)['terms'] == []
 
 
 def test_detail_preserves_alias_and_nested_summary_sections(tmp_path, monkeypatch):

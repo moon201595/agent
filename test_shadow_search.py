@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sqlite3
+import sys
 from datetime import datetime, timezone
 
 import find_new_papers
@@ -33,15 +34,23 @@ FAKE = {
 }
 
 
+BUNDLE: list[dict] = []      # 묶음 검색이 돌려줄 논문 — 필요한 테스트가 채운다
+
+
 def _fake(monkeypatch, calls):
-    async def fake_s2(client, keywords, since, until, limit=100, budget_s=300.0):
+    async def fake_s2(client, keywords, since, until, limit=100, budget_s=300.0, max_pages=3):
+        assert max_pages == 1, "시드는 일일 탐색과 같은 한 쪽만 부른다"
         calls.append(("s2", tuple(keywords)))
         return {"papers": [dict(p) for k in keywords for p in FAKE.get(k, [])], "status": "done"}
 
     async def fake_arxiv(client, query, since, **kw):
         calls.append(("arxiv", query))
         return {"papers": [], "status": "done", "until": datetime.now(timezone.utc).isoformat(), "query": query}
+    async def fake_bundle(client, keywords, since, until, max_wait=None, max_pages=5):
+        calls.append(("bundle", tuple(keywords)))
+        return s2_delta.KeywordSearch([dict(p) for p in BUNDLE], len(BUNDLE), False)
     monkeypatch.setattr(s2_delta, "find_new_papers_since", fake_s2)
+    monkeypatch.setattr(s2_delta, "search_bundle_since", fake_bundle)
     monkeypatch.setattr(find_new_papers, "find_new_papers_since", fake_arxiv)
 
 
@@ -120,6 +129,24 @@ def test_검색_변경이_없으면_건너뛰고_실패는_실패로_남는다(t
         assert con.execute("SELECT status FROM shadow_runs").fetchone()[0] == "failed"
 
 
+def test_묶음_검색은_합집합으로_한_번_부르고_팔마다_제_키워드에_걸린_논문만_갖는다(tmp_path, monkeypatch):
+    """이 테스트가 잡는 것(2026-12-25, §305): 묶음을 팔마다 따로 부르는 것, 일일 스캔이 묶음으로 받는 논문을 빼고 견줘 시드 손실을 부풀리는 것,
+    키워드를 뺀 팔이 그 키워드 논문까지 갖는 것, 묶음 실패를 done 으로 남기는 것."""
+    db = tmp_path / "t.db"; before = _profile(db, ["target term", "world model"])
+    after = {**before, "core_topics": ["target term"], "core_weights": {"target term": 1.0}, "s2_seeds": ["target term"]}
+    monkeypatch.setattr(sys.modules[__name__], "BUNDLE", [_paper("w1", "target term robot world model for manipulation"), _paper("w9", "world model for robot control")])
+    calls = []; _fake(monkeypatch, calls)
+    out = asyncio.run(sh.run_shadow(db, "p", before, after, None))
+    bundles = [c for c in calls if c[0] == "bundle"]
+    assert len(bundles) == 1 and set(before["core_topics"]) <= set(bundles[0][1])
+    assert out["metrics"]["diff"]["eligible_lost"] == ["w9"], "w1 은 남은 키워드의 묶음 몫으로 그대로 온다"
+
+    async def down(*a, **k): return None
+    monkeypatch.setattr(s2_delta, "search_bundle_since", down)
+    out = asyncio.run(sh.run_shadow(db, "p", before, after, None))
+    assert out["status"] == "partial" and out["partial_reason"] == "s2_bundle"
+
+
 def _analysis(db, before, after, extra_obs=None):
     """관측 하나로 분석을 세운다(스냅샷엔 스캔 기록이 필요하다)."""
     sid = rp.begin_scan(db, "p", before)
@@ -155,3 +182,12 @@ def test_예산은_arXiv_에도_강제되고_유지율_분모는_baseline_상위
                       {"keys": ["a"], "eligible_keys": ["a"], "topk": ["a"], "excluded": 0, "no_core": 0}, 6)["topk_overlap"] == 1.0
     assert sh.compare({"keys": [], "eligible_keys": [], "topk": [], "excluded": 0, "no_core": 0},
                       {"keys": [], "eligible_keys": [], "topk": [], "excluded": 0, "no_core": 0}, 6)["topk_overlap"] is None
+
+
+def test_묶음에서는_그_팔의_키워드에_걸린_논문만_가져간다():
+    """이 테스트가 잡는 것: 두 팔이 함께 부른 묶음을 거르지 않고 나눠, 한 팔이 부르지도 않을 논문까지 그 팔의 후보로 세는 것."""
+    bundle = [_paper("w9", "world model for robot control"), _paper("t9", "target term study")]
+    arm = {"seeds": [], "arxiv_query": "q"}
+    for topic, key in (("world model", "w9"), ("target term", "t9")):
+        got = sh._arm_papers(arm, {}, {}, bundle, {"core_topics": [topic], "core_weights": {topic: 1.0}})
+        assert [p["arxiv_id"] for p in got] == [key]

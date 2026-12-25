@@ -39,9 +39,10 @@ def collect(db: Path, profile: dict, now: datetime) -> dict:
         terms = trend_report.emerging_terms(current, profile, previous)
         if terms:
             add('emerging_terms', terms, '\n'.join(t[0] for t in terms))
+        changed = trend_report.collection_changed_at(db, pid, start - timedelta(days=7), now)     # 검색 방식이 바뀐 주의 증감은 분야의 변화가 아니다(§305)
         if current or previous:
             add('weekly_review', {'report': trend_report.format_report(current, previous, profile),
-                                 'comparable': bool(previous),
+                                 'comparable': bool(previous) and not changed,
                                  'window': [start.isoformat(), now.isoformat()]})
         for row in current[-MAX_PAPERS:]:
             text = f"{row['title'] or ''}. {(row['abstract'] or '')[:MAX_TEXT]}"
@@ -68,4 +69,4 @@ def collect(db: Path, profile: dict, now: datetime) -> dict:
                               'unverified_interpretation': True}, row['body'][:MAX_TEXT])
     return {'records': records, 'unavailable': errors,
             'scope': '수집된 표본이며 분야 전체 출판량이 아니다. 서술은 해석이며 수치 근거가 아니다. '
-                     'comparable=false이면 직전 편수 0을 증가로 해석하지 않는다.'}
+                     'comparable=false이면 편수 차이를 증가·감소로 해석하지 않는다.'}

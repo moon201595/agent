@@ -151,3 +151,50 @@ def test_reserve_section_absent_when_nothing_was_held_back():
     """이 테스트가 잡는 것: reserve 가 0편인 날 '0편에서 자주 나온 말' 빈 절을 남기는 것."""
     assert digest._window_section({"reserve_terms": {"count": 0, "terms": []}}) == []
     assert digest._window_html({"reserve_terms": {"count": 0, "terms": []}}) == ""
+
+
+@pytest.mark.parametrize("runs, compared", [
+    ([("S2 keywords×4", 9), ("S2 bulk 핵심 키워드×2", 2)], False),       # 이번 창 안에서 바뀜
+    ([("S2 keywords×4", 20), ("S2 bulk 핵심 키워드×2", 10)], False),     # 직전 창 안에서 바뀜 — 직전만 부풀어 이번이 준 것처럼 보인다
+    ([("S2 keywords×4", 20), ("S2 bulk 핵심 키워드×2", 15)], True),      # 두 창 모두 새 방식
+    ([("S2 bulk 핵심 키워드×2", 9)], True),                              # 처음부터 새 방식
+    ([("S2 keywords×4", 9), ("S2 keywords×4", 2)], True),               # 안 바뀜
+])
+def test_changed_search_method_blocks_the_comparison(tmp_path, runs, compared):
+    """잡는 것(2026-12-25, §305): 검색 방식이 바뀌어 후보가 2~6배가 된 것을 분야의 상승·하락으로 메일·주간 관리·주간 진단에 싣는 것,
+    반대로 두 구간이 다 새 방식인데 영영 비교를 멈추는 것, 저장한 메일을 다시 그릴 때 그 까닭 줄을 못 읽는 것."""
+    import sqlite3
+    import agent_trend_evidence, saved_digest
+    db = tmp_path / "p.db"; prof = _profile(db)
+    _seed(db, "p1", [(f"n{i}", "Defect detection paper", "defect detection", (NOW - timedelta(days=1)).isoformat()) for i in range(5)]
+                    + [(f"o{i}", "Anomaly detection paper", "anomaly detection", (NOW - timedelta(days=9)).isoformat()) for i in range(3)])
+    with sqlite3.connect(db) as con:
+        for i, (query, ago) in enumerate(runs):
+            con.execute("INSERT INTO search_runs (run_id, profile_id, source, query, status, started_at) VALUES (?,?,?,?,?,?)",
+                        (str(i), "p1", "s2", query, "done", (NOW - timedelta(days=ago)).isoformat()))
+    mv = trend_report.window_movement(db, prof, end=NOW)
+    assert mv["comparable"] is compared
+    review = next(r for r in agent_trend_evidence.collect(db, prof, NOW)["records"] if r["kind"] == "weekly_review")
+    assert review["data"]["comparable"] is compared
+    lines = digest._window_section({"trend_window": mv}); text = "\n".join(lines); html = digest._window_html({"trend_window": mv})
+    assert ("▲" in text) is compared and ("▲" in html) is compared
+    if not compared:
+        day = (NOW - timedelta(days=runs[1][1])).strftime("%Y-%m-%d")
+        why = f"{day} 에 논문 검색 방식이 바뀌어 증감을 내지 않았다."
+        assert why in text and why in html
+        at = next(i for i, line in enumerate(lines) if line.startswith("■"))
+        again = saved_digest._window_from_lines(lines[at][2:], lines[at + 1:])["trend_window"]
+        assert again["collection_changed"] == day and digest._no_compare_line(again) == why
+
+
+def test_weekly_diagnostics_say_the_search_method_changed(tmp_path):
+    """잡는 것: 주간 진단이 검색 방식이 바뀐 주의 증감 표를 아무 말 없이 남기는 것."""
+    import asyncio, sqlite3
+    db = tmp_path / "p.db"; prof = _profile(db); now = datetime.now(timezone.utc)
+    _seed(db, "p1", [("n1", "Defect detection paper", "defect detection", (now - timedelta(days=1)).isoformat())])
+    assert "검색 방식 변경" not in asyncio.run(trend_report.build(db, prof, client=None, with_narrative=False))
+    with sqlite3.connect(db) as con:
+        for i, (query, ago) in enumerate([("S2 keywords×4", 9), ("S2 bulk 핵심 키워드×2", 2)]):
+            con.execute("INSERT INTO search_runs (run_id, profile_id, source, query, status, started_at) VALUES (?,?,?,?,?,?)",
+                        (str(i), "p1", "s2", query, "done", (now - timedelta(days=ago)).isoformat()))
+    assert "검색 방식 변경" in asyncio.run(trend_report.build(db, prof, client=None, with_narrative=False))

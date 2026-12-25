@@ -8,7 +8,7 @@
 - 일일 스캔(cron 진입점): `./run_daily_scan.sh` — **월~금 05:00 KST, 주말·한국 공휴일은 쉰다**(2026-09-20 사용자 결정).
   판정은 `work_calendar.day_kind()` 하나이고 셸은 그 한 낱말(`skip`·`weekly`·`run`)만 읽는다 — 셸에서 요일을 세면
   그 판정을 테스트가 실행해 볼 수 없다. **판정이 실패하면 돌린다**(`|| echo run`) — 달력을 못 읽어 메일이 안 가는 것보다
-  한 번 더 가는 게 낫다. 건너뛴 날의 논문은 안 사라진다: arXiv 검색 창이 달력이 아니라 지난 실행을 이어받는다(최대 14일, S2 는 늘 최근 21일 — `research_profile.search_start`, S2 검색어는 가장 오래 못 부른 것부터 `s2_delta.longest_waiting_first`, §298). 로그는 `logs/daily_scan.log`.
+  한 번 더 가는 게 낫다. 건너뛴 날의 논문은 안 사라진다: arXiv 검색 창이 달력이 아니라 지난 실행을 이어받는다(최대 14일, S2 는 늘 최근 21일 — `research_profile.search_start`, S2 탐색 시드는 가장 오래 못 부른 것부터 `s2_delta.longest_waiting_first`, §298). 로그는 `logs/daily_scan.log`.
 - **Windows 작업 스케줄러에도 같은 작업이 있다**(`paper-harness\daily-scan` 매일 05:00, XML 은 `%USERPROFILE%\paper-harness-tasks\`).
   PC 가 절전이면 WSL cron 은 그 시각을 건너뛴다(2026-09-15 실측) — Windows 작업은 깨어나는 즉시 실행(StartWhenAvailable)하고
   꺼진 WSL 도 켠다. `WakeToRun=true` 를 켰다(2026-09-18, XML 로 확인). 둘이 겹치면 flock·주차 표지가 한 번만 돌게 한다.

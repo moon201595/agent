@@ -122,7 +122,7 @@ def s2_headers() -> dict[str, str]:
     return {"x-api-key": key} if key else {}
 
 
-async def with_retry(attempt_fn, what: str, max_wait: float | None = None) -> httpx.Response:
+async def with_retry(attempt_fn, what: str, max_wait: float | None = None, steady: bool = False) -> httpx.Response:
     """①~③ 의 제한 재시도. 상한까지 시도하고 그래도 실패하면 마지막 예외를 올린다.
 
     max_wait 를 주면 **429 대기 총합**이 그 값을 넘을 때 더 안 기다리고 포기한다.
@@ -130,6 +130,11 @@ async def with_retry(attempt_fn, what: str, max_wait: float | None = None) -> ht
     ③ 검색 예산(300초)을 한 키워드가 통째로 넘겨버렸다. 예산은 키워드 사이에서만
     검사되므로 호출 안쪽에도 상한이 필요하다 — summarize_engine 의
     ADDENDUM_MAX_WAIT 와 같은 발상이다.
+
+    steady 는 429 대기를 늘리지 않고 30초로 두고, 횟수 대신 max_wait 로만 끊는다(max_wait 가 없으면 무시한다 — 끝이 없어진다).
+    2026-12-25 스캔 로그 실측(S2): 30초 뒤 또 429 는 842회 중 426(51%), 60초 뒤 316회 중 166(53%), 120초 뒤 114회 중 70(61%) —
+    오래 기다린다고 더 잘 풀리지 않는다. 300초면 지수 대기는 4번, 고정 대기는 10번 시도한다. 호출 하나에 그날 결과 전부가 걸린
+    S2 묶음 검색만 쓴다.
 
     루프가 아니라 예외 처리다. 재시도 여부를 LLM 이 판단하지 않고, 재시도할 대상도
     바꾸지 않는다. 상한을 넘으면 조용히 넘어가지 않고 예외를 올려 호출부가
@@ -141,6 +146,7 @@ async def with_retry(attempt_fn, what: str, max_wait: float | None = None) -> ht
     attempt = 0          # 500·타임아웃 등
     rate_limited = 0     # 429 — 예산을 따로 센다
     waited_total = 0.0   # max_wait 판정용 누적 대기
+    steady = steady and max_wait is not None
     while True:
         try:
             return await attempt_fn()
@@ -149,9 +155,10 @@ async def with_retry(attempt_fn, what: str, max_wait: float | None = None) -> ht
                 raise  # 404·400 등 — 다시 불러도 같은 답
             last = e
             if e.response.status_code == 429:
-                if rate_limited >= RATE_LIMIT_RETRIES:
+                if rate_limited >= RATE_LIMIT_RETRIES and not steady:
                     raise
-                wait = rate_limit_wait(e, rate_limited)
+                # steady 도 Retry-After 가 더 길면 따른다. 짧으면 30초 — 1초짜리 헤더에 300번 두드리지 않게.
+                wait = max(rate_limit_wait(e, 0), RATE_LIMIT_BACKOFF) if steady else rate_limit_wait(e, rate_limited)
                 if max_wait is not None and waited_total + wait > max_wait:
                     print(f"  [경고] {what} 429 — 대기 상한({max_wait:.0f}초)을 넘어 "
                           f"여기서 포기한다", file=sys.stderr)
@@ -159,7 +166,7 @@ async def with_retry(attempt_fn, what: str, max_wait: float | None = None) -> ht
                 waited_total += wait
                 rate_limited += 1
                 print(f"  [경고] {what} 429 — {wait:.0f}초 대기 후 재시도 "
-                      f"({rate_limited}/{RATE_LIMIT_RETRIES})", file=sys.stderr)
+                      f"({rate_limited}{'번째' if steady else f'/{RATE_LIMIT_RETRIES}'})", file=sys.stderr)
                 await asyncio.sleep(wait)
                 continue
         except (httpx.TimeoutException, httpx.TransportError) as e:
@@ -196,7 +203,7 @@ async def throttled_arxiv_get(client: httpx.AsyncClient, params: dict, max_wait:
 
 async def throttled_s2_get(
     client: httpx.AsyncClient, params: dict, headers: dict, url: str = S2_API,
-    max_wait: float | None = None,
+    max_wait: float | None = None, steady: bool = False,
 ) -> httpx.Response:
     """Semantic Scholar 호출 간 최소 간격(S2_MIN_INTERVAL)을 서버 전역에서 강제한다.
     "초당 1회, 전체 엔드포인트 합산" 이 키 등록 여부와 무관하게 적용되는 공식 한도라
@@ -221,7 +228,7 @@ async def throttled_s2_get(
         resp.raise_for_status()
         return resp
 
-    return await with_retry(once, "Semantic Scholar", max_wait=max_wait)
+    return await with_retry(once, "Semantic Scholar", max_wait=max_wait, steady=steady)
 
 
 def error_json(msg: str, hint: str = "") -> str:

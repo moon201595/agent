@@ -102,7 +102,7 @@ def test_시드_귀속은_중복_발견에서_합쳐지고_관측에_남는다(m
     관측이 s2_seeds 를 안 싣는 것."""
     calls = []
 
-    async def fake_search(client, keyword, since, until, limit, max_wait=None):
+    async def fake_search(client, keyword, since, until, limit, max_wait=None, max_pages=3):
         calls.append(keyword)
         paper = {"arxiv_id": None, "doi": "10.1/shared", "title": "target term paper",
                  "abstract": "", "source": "s2", "published": "2026-09-09"}

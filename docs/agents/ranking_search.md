@@ -27,6 +27,12 @@
   같은 말의 약어는 `profile_scoring.NOTATIONS` 가 맡는다(match-v4, 2026-12-23, §298 — VLA 논문 12% 가 초록에 약어만 써서 계층을 잃었다). 검색 질의도 같은 표로 약어를 보낸다.
 - **묶음 키워드 `맥락 + 낱말`**(match-v4, §298) — `VLA + pruning` 은 두 말이 다 있어야 걸린다. **순위에만 쓰고 검색·S2 시드·arXiv 지문에는 안 들어간다**(`scan_search.searchable`).
   묶음의 앞이 `robot policy` 이면 VLA·world action model·visuomotor policy 계열 전체로 읽는다(혼자 쓰면 글자 그대로). 주간 관리는 묶음의 가중치만 조정하고 새로 만들지 못한다.
+- **S2 검색은 묶음 한 번 + 탐색 한 번**(`s2_delta.find_new_papers`, 2026-12-25, §305) — 핵심 키워드 전부를 구로 묶어 `/paper/search/bulk` 로 최신순 1,000편씩
+  받고(이어받기 최대 5번), 남은 예산으로 시드 하나만 관련도 검색 1쪽을 부른다. **탐색을 빼지 않는다** — 키워드 밖 논문은 거기서만 오고
+  `term_discovery` 의 재료다. 묶음이 429 면 돌아가지 않고, 400·5xx·모양이 다른 응답이면 옛 키워드별 검색으로 돌아간다. 질의의 표기는 매처와 같은
+  `profile_scoring.notations` 를 쓴다. 테스트는 conftest 가 묶음을 막아 두므로 볼 때만 `_real_search_bundle_since` 를 되살린다. 묶음의 429 는 30초 고정
+  간격으로 예산(300초)까지 재시도한다(`http_client.with_retry(steady=True)`) — 오래 기다려도 성공률이 오르지 않았다(로그 실측). **검색 방식을 또 바꾸면** `trend_report.collection_changed_at`
+  도 같이 본다 — 후보 수가 달라진 날이 기간 비교에 걸리면 우리 검색의 변화가 분야의 상승·하락으로 읽힌다.
 - **용어 후보 필터는 정확 토큰 일치가 아니다**(2026-09-13, §8-108·109). 후보 생성은 `term_hygiene.ngrams`(문장 경계·
   `reject_reason`·우산어) 하나이고 두 소비자(`trend_report.emerging_terms` · `term_discovery.discover`)가 같이 쓴다(2026-09-14 통일; `rule_advisor` 는 2026-09-16 삭제). 판정용 정규화
   (하이픈 분리·단수화)와 표시 문자열을 가르고, **낱말 목록(any-token)과 담화 구절, 우산어(all-token)를 합치지

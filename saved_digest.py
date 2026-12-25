@@ -212,13 +212,15 @@ def _window_from_lines(heading: str, lines: list[str]) -> dict:
     body = [line.strip() for line in lines if line.strip()]
     if len(body) < 2:
         raise ValueError("흐름 머리 두 줄이 없음")
+    changed = None
     comparable = re.fullmatch(r"관련 논문 (\d+)편 \(직전 (\d+)편\)", body[0])
     if comparable:
         covered = re.fullmatch(r"관측일 (\d+)일 / 직전 (\d+)일", body[1])
         papers = (int(comparable[1]), int(comparable[2]))
     else:
         first = re.fullmatch(r"관련 논문 (\d+)편 · 관측일 (\d+)일", body[0])
-        if not first or body[1] != f"직전 {days}일에는 관측이 없어 증감을 내지 않았다.":
+        changed = re.fullmatch(r"(\d{4}-\d\d-\d\d) 에 논문 검색 방식이 바뀌어 증감을 내지 않았다\.", body[1])
+        if not first or not (changed or body[1] == f"직전 {days}일에는 관측이 없어 증감을 내지 않았다."):
             raise ValueError("흐름 머리 형식이 다름")
         covered, papers = re.fullmatch(r"(\d+)()", first[2]), (int(first[1]), 0)
     if not covered:
@@ -259,6 +261,8 @@ def _window_from_lines(heading: str, lines: list[str]) -> dict:
             raise ValueError("흐름 절의 모르는 줄")
     window = {"days": days, "papers": papers, "days_covered": (int(covered[1]), int(covered[2] or 0)),
               "comparable": bool(comparable), "keywords": keywords, "terms": terms}
+    if changed:
+        window["collection_changed"] = changed[1]
     return {"trend_window": window, "reserve_terms": {"count": reserve_count, "terms": reserve}}
 
 

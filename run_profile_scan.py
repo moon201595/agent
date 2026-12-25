@@ -370,7 +370,7 @@ async def scan_and_digest(
             movement = trend_report.window_movement(db_path, profile)
             if movement:
                 result["trend_window"] = movement
-                cmp_label = "직전 7일 대비" if movement["comparable"] else "직전 구간 관측 없음 — 비교 안 함"
+                cmp_label = "직전 7일 대비" if movement["comparable"] else "검색 방식 변경 — 비교 안 함" if movement.get("collection_changed") else "직전 구간 관측 없음 — 비교 안 함"
                 print(f"  [주간] 최근 {movement['days']}일 {movement['papers'][0]}편 ({cmp_label})")
         except Exception as e:  # noqa: BLE001 — 창 집계가 실패해도 메일은 나간다
             print(f"  [주간] 최근 창 집계 실패(무시): {type(e).__name__}")

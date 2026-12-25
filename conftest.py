@@ -37,6 +37,18 @@ def _no_real_gemini_retry_wait(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_s2_bundle(monkeypatch):
+    """S2 묶음 검색(2026-12-25)은 `find_new_papers_since` 를 가짜로 덮은 기존 스캔 테스트를 비켜 실제 API 를 친다. 기본은 "못 쓴다"(None)라
+    스캔이 키워드별 검색으로 돌아가고, 묶음 자체를 보는 테스트는 `_real_search_bundle_since` 를 되살린다."""
+    import s2_delta
+
+    async def unavailable(*args, **kwargs):
+        return None
+    monkeypatch.setattr(s2_delta, "_real_search_bundle_since", s2_delta.search_bundle_since, raising=False)
+    monkeypatch.setattr(s2_delta, "search_bundle_since", unavailable)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_shadow_search(monkeypatch):
     """주간 에이전트가 적용 직전에 격리 검색(shadow_search)을 부른다(2026-09-17). 테스트가 실제 arXiv·S2 를 치면 안 된다 —
     검색 함수를 덮으면 그 아래를 가짜로 대는 다른 테스트가 깨지므로(첫 시도에서 74개), **호출 지점**(`agent_maintenance.shadow_of`)만 끈다.
