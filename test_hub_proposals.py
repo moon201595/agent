@@ -591,7 +591,7 @@ def test_bare_domains_defanged(tmp_path):
 def _asset(item_id: str, profile: str, task: str, name: str = "도구") -> dict:
     return {"item_id": item_id, "profile_id": profile, "task_id": task, "topic": "주제", "name": name, "what": "무엇을 하는 저장소.",
             "helps": "어디에 도움.", "status": "ready", "source": "collector", "added_at": "2026-12-01T00:00:00+00:00",
-            "checked_at": "2026-12-01", "facts": [], "refs": [{"label": "코드", "note": "", "url": f"https://github.com/{item_id[3:]}"}]}
+            "checked_at": "2026-12-01", "review": {"reviewed_at": "2026-12-01T01:00:00+00:00"}, "facts": [], "refs": [{"label": "코드", "note": "", "url": f"https://github.com/{item_id[3:]}"}]}
 
 
 def _assets_setup(tmp_path: Path) -> tuple[Path, Path]:
@@ -607,6 +607,7 @@ def _assets_setup(tmp_path: Path) -> tuple[Path, Path]:
             {"profile_id": "team_agent", "item_id": "gh:a/sent-agent", "audience": "all", "day": "2026-12-02"},
             {"profile_id": "team_robot", "item_id": "hf-dataset:org/set", "audience": "all", "day": "2026-12-04"},
             {"profile_id": "team_agent", "item_id": "../../x", "audience": "all", "day": "2026-12-02"}]
+    sent = [{**r, "sent_at": r["day"] + "T03:00:00+00:00"} for r in sent]       # 실제 장부의 모든 줄에 있는 발송 시각
     (ra / "sent.jsonl").write_bytes(("\n".join(json.dumps(r) for r in sent) + "\n{깨진 줄\n").encode("utf-8") + b"\xff\xfe\n")
     return hub, data
 

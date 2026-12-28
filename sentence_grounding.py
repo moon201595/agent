@@ -38,8 +38,11 @@ _ABBREVIATIONS = {
 
 # 구두점(.!?) 뒤에 공백 또는 문자열 끝이 와야 경계 후보다 — 소수점(92.4%)은
 # 뒤에 공백이 없으므로 애초에 이 정규식에 걸리지 않는다.
-_BOUNDARY_RE = re.compile(r"([.!?]+)(\s+|$)")
+# 구두점 묶음은 첫 글자에서만 시작한다 — 목차의 점선처럼 긴 묶음에서 글자마다 다시 시작하면 길이의 제곱으로 느려진다
+# (4,000자 0.27초, 2026-12-28 Codex 검토 §306). 걸리는 자리는 그대로라 저장된 인용 번호는 안 바뀐다.
+_BOUNDARY_RE = re.compile(r"(?<![.!?])([.!?]+)(\s+|$)")
 _WORD_BEFORE_RE = re.compile(r"([A-Za-z]+)\.?$")
+_WORD_BEFORE_CHARS = 60          # 약어·이니셜 판정에 볼 길이 — 가장 긴 약어보다 훨씬 길다
 
 # 문장 하나가 비정상적으로 길어지면(추출 품질 문제로 마침표가 아예 안 잡히는
 # 경우 등) 인용 정밀도가 떨어진다 — 공백 기준으로 강제로 끊는다.
@@ -102,13 +105,13 @@ def _segment_prose(normalized: str) -> list[str]:
     start = 0
     for m in _BOUNDARY_RE.finditer(normalized):
         end = m.end(1)  # 구두점까지 포함한 위치
-        candidate = normalized[start:end]
-        word_match = _WORD_BEFORE_RE.search(candidate[:-len(m.group(1))])
+        # 바로 앞 낱말만 본다 — 약어가 이어지면 문장 처음부터 매번 다시 훑어 이것도 제곱으로 는다
+        word_match = _WORD_BEFORE_RE.search(normalized[max(start, m.start() - _WORD_BEFORE_CHARS):m.start()])
         prev_word = word_match.group(1).lower() if word_match else ""
         is_initial = len(prev_word) == 1  # "J. Smith" 의 "J." 같은 이니셜
         if prev_word in _ABBREVIATIONS or is_initial:
             continue  # 문장 경계 아님 — 다음 후보까지 이어붙인다
-        sentence = candidate.strip()
+        sentence = normalized[start:end].strip()
         if sentence:
             raw_sentences.append(sentence)
         start = m.end()

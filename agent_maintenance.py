@@ -184,6 +184,7 @@ class Brief:
     base_revision: int
     liked_texts: list[str] = field(default_factory=list)   # 좋다고 반응한 **모든** 논문(창·상한 무관) — 제외어 보호용, 모델엔 안 간다
     external: dict[str, dict] = field(default_factory=dict)  # E id → {gap_stage} — 외부 정찰의 검증된 근거(external_scout)
+    full_texts: dict[str, str] = field(default_factory=dict)  # 논문 근거 id → 자르지 않은 제목+초록(검증용, 모델엔 안 간다)
     out_texts: list[str] = field(default_factory=list)      # 관심 밖 반응이 붙은 **모든** 논문(창·상한·초록 자르기 무관) — 외부 근거 보호용, 모델엔 안 간다
 
     precision: dict[str, str] = field(default_factory=dict)
@@ -269,6 +270,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
     origins = _origins(db, profile_id)
     added = research_profile.recently_added(db, profile_id, since)
     texts: dict[str, str] = {}
+    full: dict[str, str] = {}
 
     with closing(sqlite3.connect(db)) as con, con:
         obs = con.execute("SELECT paper_key, scan_id, core_hits FROM candidate_observations "
@@ -311,6 +313,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
             rid = f"R{i}"
             reaction_ids[rid] = counts[key]
             texts[rid] = f"{row['title'] or ''}. {_clip(row['abstract'], ABSTRACT_CHARS)}"
+            full[rid] = f"{row['title'] or ''}. {row['abstract']}"
             c = counts[key]
             reactions.append({"id": rid, "title": row["title"] or "", "abstract": _clip(row["abstract"], ABSTRACT_CHARS),
                               "more": c["more"], "useful": c["useful"], "out": c["out"],
@@ -323,7 +326,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
                                    "s2_seeds": json.loads(row.get("s2_seeds") or "[]")})
 
     precision_data, precision_ids, delivered_data, delivered_ids, related_texts = _precision_evidence(
-        db, profile_id, now, all_rows, texts)
+        db, profile_id, now, all_rows, texts, full)
 
     liked_terms = [{"term": t["term"], "support": t["support"], "evidence": [e["key"] for e in t["evidence"]]}
                    for t in term_discovery.discover(liked_pool, profile,
@@ -339,6 +342,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
                 xid = missed_ids[e["key"]] = f"X{len(missed_ids) + 1}"
                 full = next((p for p in pool if p["_paper_key"] == e["key"]), None)
                 texts[xid] = f"{e['title']}. {_clip(e['abstract'], ABSTRACT_CHARS)}"
+                full[xid] = f"{e['title']}. {e['abstract']}"
                 missed_papers.append({"id": xid, "title": e["title"], "abstract": _clip(e["abstract"], ABSTRACT_CHARS)})
             ev.append(xid)
         missed_terms.append({"term": t["term"], "support": t["support"], "domain_papers": t["domain_papers"],
@@ -355,6 +359,7 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
         e["id"] = f"E{i}"
         eid = f"E{i}"
         texts[eid] = f"{e['title']}. {_clip(e['abstract'], ABSTRACT_CHARS)}"
+        full[eid] = f"{e['title']}. {e['abstract']}"
         external_ids[eid] = {"gap_stage": e["gap_stage"]}
         external.append({"id": eid, "title": e["title"], "abstract": _clip(e["abstract"], ABSTRACT_CHARS), "venue": e["venue"],
                          "source_type": e["source_type"], "published": e["published"], "gap_stage": e["gap_stage"],
@@ -385,12 +390,12 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
     data.update(precision=precision_data, delivered=delivered_data)
     return Brief(data=data, texts=texts, reactions=reaction_ids, keyword_ids=keyword_ids,
                  base_revision=research_profile.current_revision(db, profile_id), liked_texts=liked_texts,
-                 external=external_ids, out_texts=out_texts, precision=precision_ids,
+                 external=external_ids, full_texts=full, out_texts=out_texts, precision=precision_ids,
                  delivered=delivered_ids, related_texts=related_texts, axis_reactions=axis_ids)
 
 
 def _precision_evidence(db: Path, profile_id: str, now: datetime, reactions: list[dict],
-                        texts: dict[str, str]) -> tuple[dict, dict, list, dict, list]:
+                        texts: dict[str, str], full: dict[str, str]) -> tuple[dict, dict, list, dict, list]:
     """중복 스캔은 표본 수를 부풀리지 않고, 보호 검사는 자르지 않은 글을 쓴다."""
     since = (now - timedelta(days=PRECISION_DAYS)).isoformat()
     precision, papers, keywords, delivered, guards, related = {}, [], [], [], {}, []
@@ -431,6 +436,7 @@ def _precision_evidence(db: Path, profile_id: str, now: datetime, reactions: lis
                 precision[qid] = kw
                 ids.append(qid)
                 texts[qid] = f"{held['title'] or ''}. {_clip(held['abstract'], ABSTRACT_CHARS)}"
+                full[qid] = f"{held['title'] or ''}. {held['abstract'] or ''}"
                 papers.append({"id": qid, "title": held["title"] or "", "abstract": _clip(held["abstract"], ABSTRACT_CHARS), "keyword": kw})
             keywords.append({"keyword": kw, "sole_7d": len(sole[kw]), "hits_7d": len(hits[kw]), "samples": ids})
         if con.execute("SELECT 1 FROM sqlite_master WHERE name='mail_issues'").fetchone():
@@ -457,6 +463,27 @@ def _in_text(term: str, text: str) -> bool:
     return bool(profile_scoring.keyword_pattern(term).search(text or ""))
 
 
+def _supports(term: str, text: str) -> bool:
+    """핵심 키워드를 더하거나 올릴 근거인가 — 채점이 그 키워드로 세는 논문만(다의어 가드 포함). 막는 쪽 검사(관심 밖·제외어)는 넓은 `_in_text` 를 쓴다."""
+    return profile_scoring.mentions(term, text or "")
+
+
+def _evidence_has(brief: "Brief", term: str, evidence_id: str) -> bool:
+    """그 근거가 이 용어를 담고 있나. 논문 근거(반응·외부·정밀도·동향의 최근 논문)는 채점과 같은 판정으로, 낱말만 있는 근거(연구축 이름·용어 집계·서술)는
+    글자로 본다 — 연구축 "world model" 에는 로봇 문맥이 있을 수 없고, 전파 망원경 VLA 논문은 어느 번호로 와도 근거가 아니다(2026-12-28 Codex 재검토)."""
+    if evidence_id not in brief.texts:
+        return False
+    text = brief.full_texts.get(evidence_id, brief.texts[evidence_id])       # 700자로 자른 초록에는 다의어를 가를 로봇 문맥이 없을 수 있다
+    kinds = {r["id"]: r.get("kind") for r in brief.data.get("trend", {}).get("records", [])}
+    names_only = evidence_id in brief.axis_reactions or kinds.get(evidence_id, "recent_paper") != "recent_paper"
+    return (_in_text if names_only else _supports)(term, text)
+
+
+def _searchable_left(core) -> bool:
+    """검색에 나가는 일반 키워드가 하나라도 남나. 묶음은 채점 전용이라 그것만 남으면 다음 스캔이 검색어 없음으로 멈춘다(2026-12-28 Codex 검토)."""
+    return any(not profile_scoring.is_compound(k) for k in core)
+
+
 def _norm_term(term: str) -> str:
     """채점기(profile_scoring match-v2)와 같은 구분자 — 공백·하이픈류·언더스코어·슬래시 — 로 나눈 소문자 낱말열, 마지막 낱말 단수.
     term_discovery.canonical 은 하이픈만 풀어서 `robot_manipulation` 과 `robot manipulation` 을 다른 말로 봤다(외부 검토 2026-09-15)."""
@@ -476,9 +503,10 @@ def _axis_stopped(brief: "Brief", term: str) -> bool:
 
 
 def _axis_overlap(term: str, axis: str) -> bool:
-    """같은 말이거나 낱말 단위로 한쪽이 다른 쪽을 품는다 — 관심 밖 연구축의 표기 변형·세부어·상위어를 같이 막는다."""
-    a, b = _norm_term(term), _norm_term(axis)
-    return a == b or term_hygiene.token_sequence_contains(a, b) or term_hygiene.token_sequence_contains(b, a)
+    """같은 말이거나 낱말 단위로 한쪽이 다른 쪽을 품는다 — 관심 밖 연구축의 표기 변형·세부어·상위어를 같이 막는다. 약어도 같은 말이다
+    (2026-12-28 Codex 검토: `VLA` 를 멈췄는데 `vision-language-action` 상향이 통과했다)."""
+    return any(a == b or term_hygiene.token_sequence_contains(a, b) or term_hygiene.token_sequence_contains(b, a)
+               for a in profile_scoring.other_wordings(_norm_term(term)) for b in profile_scoring.other_wordings(_norm_term(axis)))
 
 
 def _liked(brief: Brief, evidence_id: str) -> bool:
@@ -556,17 +584,17 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
             # 동향 경로는 모델이 정성 사유 코드를 고르고 Python만 사람이 읽는 문장과 원 집계를 붙인다.
             if raw.get("reason") not in TREND_REASONS or set(raw) - set(_ACTION_ITEM["properties"]):
                 reject(a, "unverified_trend_claim"); continue
-            if not any(_in_text(term, brief.texts[e]) for e in ev if e in brief.texts):
+            if not any(_evidence_has(brief, term, e) for e in ev):
                 reject(a, "term_not_in_evidence"); continue
             # **그 용어가 실제로 들어 있는 동향 자료만** 근거로 인정한다(2026-09-20 Codex 검토 #5).
             # 그전에는 T 근거가 하나라도 있으면 좋아요 요건이 면제됐는데, 용어 존재는 `ev` 전체에서
             # 찾았다 — 탈락 후보에만 있는 말에 무관한 T id 하나를 끼우면 "동향 근거"로 통과했다.
-            trend_ev = [e for e in trend_ev if e in brief.texts and _in_text(term, brief.texts[e])]
+            trend_ev = [e for e in trend_ev if _evidence_has(brief, term, e)]
             a["reason_code"] = raw["reason"]
             a["reason"] = TREND_REASONS[raw["reason"]]
             a["source_evidence"] = [trend_records[e] for e in trend_ev]
         # 외부 근거: 이 용어가 공식 제목·초록에 있는 E. "놓친" 것(검색이 못 가져옴·핵심어 미적중·자리 탈락)만 세어 둔다.
-        ext_ev = [e for e in ev if e in brief.external and _in_text(term, brief.texts.get(e, ""))]
+        ext_ev = [e for e in ev if e in brief.external and _evidence_has(brief, term, e)]
         missed_ev = {e for e in ext_ev if brief.external[e]["gap_stage"] in ("not_retrieved", "no_core_hit", "ranked_out")}
         parts = [name for name, on in (("feedback", any(e in brief.reactions or e in brief.axis_reactions for e in ev)), ("trend", bool(trend_ev)),
                                        ("external", bool(ext_ev))) if on]
@@ -602,14 +630,14 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
                 reject(a, "narrower_than_core"); continue   # 이미 그 키워드가 잡는 논문이다(약어 표기 포함)
             if term_hygiene.overlaps_known(_norm_term(term), {_norm_term(x) for x in exclude}):
                 reject(a, "overlaps_exclude"); continue
-            if not any(e in brief.texts and _in_text(term, brief.texts[e]) for e in ev):
+            if not any(_evidence_has(brief, term, e) for e in ev):
                 reject(a, "term_not_in_evidence"); continue
             # 메일 연구축에 "관심 밖"이 우세하면 그 말(과 그 말을 품거나 그 말에 들어가는 말)은 어느 경로로도 더하지 않는다(2026-10-12, 규칙 1).
             # 모델이 그 반응을 근거로 인용하지 않아도 막는다 — 반응을 안 부르는 것으로 비켜 가면 안 된다.
             if _axis_stopped(brief, term):
                 reject(a, "conflicts_axis_reaction"); continue
             # 2026-09-18 사용자 결정: 반응 우선은 유지하되, 명시적으로 인용한 동향 근거도 허용한다.
-            liked_ok = any(_liked(brief, e) and _in_text(term, brief.texts[e]) for e in ev)
+            liked_ok = any(_liked(brief, e) and _evidence_has(brief, term, e) for e in ev)
             # 메일 연구축에 "더 보고 싶음"이 우세하고 그 연구축 **이름 그대로**를 더하는 경우 — 놓친 외부 논문 2편 조건 대신 사용자 반응을 근거로 받는다.
             # 가중치 상한(0.7)과 관심 밖 논문 충돌 검사는 외부 근거와 같다: 읽은 논문이 아니라 연구 방향에 대한 반응이기 때문이다.
             axis_wanted = any(e in brief.axis_reactions and brief.axis_reactions[e]["state"] == feedback_links.AXIS_WANTED
@@ -633,7 +661,7 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
             if a["weight"] > core[known_core]["weight"] and _axis_stopped(brief, known_core):
                 reject(a, "conflicts_axis_reaction"); continue   # 내리는 것은 된다 — 사용자 키워드를 지우지는 않는다(규칙 1)
             if a["weight"] > core[known_core]["weight"] and not trend_ev and not any(
-                    _liked(brief, e) and _in_text(known_core, brief.texts[e]) for e in ev):
+                    _liked(brief, e) and _evidence_has(brief, known_core, e) for e in ev):
                 reject(a, "no_liked_evidence"); continue    # 올리는 것도 반응을 따른다. 내리는 것은 적중 0편(K)으로도 된다
             if qev and a["weight"] < core[known_core]["weight"]:
                 if any(not _same(brief.precision[e], known_core) for e in qev):
@@ -648,7 +676,7 @@ def validate(actions: list, brief: Brief) -> tuple[list[dict], list[dict]]:
                 reject(a, "not_core"); continue
             if core[known_core]["origin"] not in AUTO_ORIGINS:
                 reject(a, "user_keyword_protected"); continue   # 규칙 1 — 하향만 된다
-            if len(core) <= 1:
+            if not _searchable_left(k for k in core if k != known_core):
                 reject(a, "last_keyword"); continue
             if find(seeds, known_core):
                 reject(a, "still_seed"); continue    # 검색어로 남은 채 채점에서 빠지면 잡음만 모은다
@@ -802,6 +830,8 @@ def apply(db: Path, profile_id: str, actions: list[dict], base_revision: int, ru
         raise ValueError(f"expected_revision_mismatch:{base_revision}!={current}")
     profile = research_profile.get_profile(db, profile_id)
     after = projected_profile(profile, actions)
+    if not _searchable_left(after["core_topics"]):
+        raise ValueError("no_searchable_keyword")
     freq, at = _schedule(db, profile_id)
     return research_profile.create_profile(
         db, profile_id, profile["name"], after["core_topics"], target_domain=profile["target_domain"], exclude=after["exclude"],

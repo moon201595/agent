@@ -107,7 +107,23 @@ _MATH_NUMBER = re.compile(r'([+\-−]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*%?)(?:\
 _MATH_COLOR = re.compile(r'\\color\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}')
 _MATH_TEXTCOLOR = re.compile(r'\\textcolor\s*(?:\[[^\]]*\])?\s*\{[^{}]*\}\s*\{([^{}]*)\}')
 _SUBSCRIPT_DIGITS = str.maketrans('0123456789%', '₀₁₂₃₄₅₆₇₈₉%')
+_SUPERSCRIPT_DIGITS = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
+_BRACED = r'\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}'
+_MATH_SUPERSCRIPT = re.compile(r'\^\s*(' + _BRACED + r'|\\[A-Za-z]+|[^\s{}\\])')
+_MARK_NAMES = {'ast': '*', 'star': '*', 'dagger': '†', 'dag': '†', 'ddagger': '‡', 'ddag': '‡', 'S': '§', 'P': '¶'}
 _MATH_SUBSCRIPT_ERROR = re.compile(r'^([+\-−]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*%?) ?_ ?((?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\s*%?)$')
+
+
+def _superscript_marks(text: str) -> tuple[str, str] | None:
+    """위첨자가 유의성·각주 기호(*·†)뿐이면 (기호를 뗀 수식, 기호). 글자·숫자가 섞이면 None — "10^{-3}" 의 지수일 수 있다."""
+    marks = []
+    for m in _MATH_SUPERSCRIPT.finditer(text):
+        body = re.sub(r'\\([A-Za-z]+)', lambda n: _MARK_NAMES.get(n[1], '?'), _MATH_WRAP.sub(r'\1', m[1]))
+        body = re.sub(r'[{}\s,]', '', body)
+        if not re.fullmatch(r'[*∗⋆†‡§¶]+', body):
+            return None
+        marks.append(body)
+    return _MATH_SUPERSCRIPT.sub(' ', text), ''.join(marks)
 
 
 def math_number_text(text: str) -> str | None:
@@ -115,6 +131,11 @@ def math_number_text(text: str) -> str | None:
 
     2026-10-19 카드가 이 alttext 를 그대로 찍었고("무슨 스크립트"), 숫자로 시작하지 않아 행 이름이 값 칸까지 삼켰다(2610.22791 표 1).
     굵게·밑줄·글자 크기·좁은 띄어쓰기·묶음 괄호만 걷어 **수치(± 오차) 하나로 끝나는 경우에만** 바꾼다 — 그 밖의 수식은 None(원문 유지)."""
+    # "87.2_{\\pm 0.3}^{*}"(2026-12-28 Codex 검토 §306) — 위첨자가 남으면 수식 전체가 안 읽혀, 뒤의 표준편차 0.3 이 성능값이 됐다. 기호는 값 뒤에 남긴다.
+    split = _superscript_marks(text)
+    if split is None:
+        return None
+    text, marks = split
     styled = bool(_MATH_STYLE.search(text) or _MATH_COLOR.search(text) or '\\textcolor' in text)
     out = _MATH_STYLE.sub(' ', text)
     out = re.sub(r'(?<![A-Za-z])\{\s*\\(pm|mp)\s*\}', r'\\\1 ', out)   # "\mathbf{95{\pm}7}"(2026-12-23, 2612.34118 표 1) — 안쪽 묶음이 남으면 굵게를 못 걷어 이 논문 행만 글자가 됐다
@@ -138,12 +159,55 @@ def math_number_text(text: str) -> str | None:
         if '.' in sub[2] or styled:
             out = f'{sub[1]} ± {sub[2]}'
         else:
-            return f"{sub[1].replace(' ', '')} {sub[2].replace(' ', '').translate(_SUBSCRIPT_DIGITS)}"
+            return f"{sub[1].replace(' ', '')}{marks} {sub[2].replace(' ', '').translate(_SUBSCRIPT_DIGITS)}"
     match = _MATH_NUMBER.fullmatch(' '.join(out.split()))
     if match is None:
         return None
     value, sign, error = match.groups()
-    return value.replace(' ', '') + (f' {sign} {error.replace(" ", "")}' if sign else '')
+    return value.replace(' ', '') + (f' {sign} {error.replace(" ", "")}' if sign else '') + marks
+
+
+# HTML 첨자(<sup>·<sub>)의 자리 — 글자만 이으면 각주가 값에 붙는다("87.2<sup>1</sup>" → 87.21, 2026-12-28 Codex 검토 §306).
+# 앞 글자는 형제 노드에 있을 수 있어 표시만 남기고 글을 다 이은 뒤 `_resolve_scripts` 가 푼다.
+_SCRIPT_MARK = re.compile('\ue000([_^])([^\ue000\ue001]*)\ue001')
+
+
+def _resolve_scripts(text: str) -> str:
+    """숫자 뒤에 온 숫자 첨자만 떼어 적는다 — 각주 "87.2 ¹", 오차 "87.2 ± 0.3", 지수일 수 있는 것 "10^{-3}". "AP<sub>50</sub>" 같은 이름은 붙여 둔다."""
+    def write(m: re.Match) -> str:
+        kind, body, at = m[1], m[2].strip(), m.start()
+        while at and m.string[at - 1] in ' %':
+            at -= 1
+        if not at or not m.string[at - 1].isdecimal() or not re.match(r'[+\-−]?[^\W_]', body):
+            return m[2]
+        first = at
+        while first and at - first < 20 and (m.string[first - 1].isdecimal() or m.string[first - 1] == '.'):
+            first -= 1
+        whole = '.' not in m.string[first:at] and not (first and m.string[first - 1].isalpha())
+        if not re.fullmatch(r'[+\-−]?\d+(?:\.\d+)?\s*%?', body):
+            # 각주 여럿("1,2"·"1*")·글자 각주("a")·향상폭("78.2<sup>6.4↑</sup>", 2612.30461 표 2) — 값에 붙이지 않는다. 이름 속("3<sup>rd</sup>"·"π0<sup>x</sup>")은 그대로 잇는다.
+            return m[2] if whole and not body[0].isdecimal() or not whole and first and m.string[first - 1].isalpha() else (
+                f' ({body})' if '.' in body else ' ' + body.translate(_SUPERSCRIPT_DIGITS if kind == '^' else _SUBSCRIPT_DIGITS))
+        if kind == '^' and ('%' in body or '.' in body) and m.string[first:at] not in ('10', '2'):
+            return f' ({body})'                  # "78<sup>+6.4%</sup>" 은 증감이다 — 지수는 정수이고 밑은 10 이다(2026-12-28 Codex 재검토)
+        if body.isdecimal():
+            if kind == '^' and whole:
+                return '^{' + body + '}'
+            return ' ' + body.translate(_SUPERSCRIPT_DIGITS if kind == '^' else _SUBSCRIPT_DIGITS)
+        if kind == '_' and body[0].isdecimal():
+            return ' ± ' + body
+        return kind + '{' + body + '}'
+    while '\ue000' in text:
+        done = _SCRIPT_MARK.sub(write, text)
+        if done == text:
+            return text.replace('\ue000', '').replace('\ue001', '')
+        text = done
+    return text
+
+
+def _no_marks(text: str) -> str:
+    """원문에 든 표시 글자를 뺀다 — 비신뢰 입력이 첨자 표시를 겹겹이 흉내 내면 풀이가 제곱으로 느려진다(2026-12-28 Codex 재검토)."""
+    return text.replace('\ue000', '').replace('\ue001', '')
 
 
 def _plain(node: _Node, numbers: bool = True) -> str:
@@ -152,18 +216,20 @@ def _plain(node: _Node, numbers: bool = True) -> str:
     if node.tag in {'script', 'style', 'annotation', 'annotation-xml'}:
         return ''
     if node.tag == 'math' and 'alttext' in node.attrs:
-        alt = node.attrs['alttext']
+        alt = _no_marks(node.attrs['alttext'])
         return (math_number_text(alt) or alt) if numbers else alt
     if node.tag == 'br':
         return ' '
-    parts = ''.join(child if isinstance(child, str) else _plain(child, numbers) for child in node.children)
+    parts = ''.join(_no_marks(child) if isinstance(child, str) else _plain(child, numbers) for child in node.children)
     if node.tag in {'p', 'div', 'tr'} or 'ltx_p' in node.classes:
         parts = ' ' + parts + ' '
+    if node.tag in {'sup', 'sub'} and parts.strip():
+        return '\ue000' + ('^' if node.tag == 'sup' else '_') + parts + '\ue001'
     return parts
 
 
 def _text(node: _Node, numbers: bool = True) -> str:
-    return ' '.join(_plain(node, numbers).split())
+    return ' '.join(_resolve_scripts(_plain(node, numbers)).split())
 
 
 def plain_text(html: str) -> str:
@@ -187,6 +253,17 @@ def _value_start(text: str) -> bool:
     return _numeric_cell(text) or text.lower() in _MISSING or bool(_BOUND.match(text) or _APPROX.match(text))
 
 
+_SCRIPT_PART = re.compile(r'[_^]\s*(?:' + _BRACED + r'|\\[A-Za-z]+|[^\s{}\\])')
+_POWER = re.compile(r'(?<![\w.])\d+\s*\^[\s{]*[+\-−]?\d|(?:\\times|\\cdot|×|·)\s*10\s*\^')
+
+
+def _unscripted(text: str) -> str:
+    """못 푼 수식에서 첨자와 글자색을 뺀 글 — 첨자 속의 수(오차·판 번호)와 색 성분은 측정값이 아니다."""
+    if '\\' not in text and '_' not in text and '^' not in text:
+        return text
+    return _SCRIPT_PART.sub(' ', _MATH_COLOR.sub(' ', _MATH_TEXTCOLOR.sub(r'\1', text)))
+
+
 def cell_number(text: str) -> float | None:
     """오차·개선량보다 먼저 쓰인 유한 수치를 택하며 방법명 속 숫자는 수치로 보지 않는다."""
     text = text.strip()
@@ -195,7 +272,9 @@ def cell_number(text: str) -> float | None:
         return None
     if text.lower() in _MISSING or _BOUND.match(text):
         return None                              # "\\leq 15.63" 은 측정값이 아니라 한계값이다 — 15.63 으로 적으면 없는 성적이 된다
-    match = _NUMBER.search(_GROUPED.sub(lambda m: re.sub(r'[^0-9]', '', m[0]), text))
+    if _POWER.search(text):
+        return None                              # "2.5\\times 10^{-3}"·"10^{3}" — 앞자리만 적으면 크기가 다른 값이 된다
+    match = _NUMBER.search(_GROUPED.sub(lambda m: re.sub(r'[^0-9]', '', m[0]), _unscripted(text)))
     if match is None:
         return None
     value = float(match.group().replace('−', '-'))
@@ -204,7 +283,7 @@ def cell_number(text: str) -> float | None:
 
 def _numeric_cell(text: str) -> bool:
     # 인용 연도나 ResNet50을 측정값으로 보면 행 라벨과 머리 경계가 잘린다.
-    return _NUMBER.match(text.strip()) is not None
+    return _NUMBER.match(_unscripted(text).strip()) is not None
 
 
 def _span(cell: _Node, key: str, maximum: int) -> int:
@@ -247,7 +326,9 @@ def _rows(table: _Node) -> list[tuple[_Node, str, int]]:
     return result
 
 
-def _grid(table: _Node) -> tuple[list[list[str]], list[tuple[_Node, str, int]], list[list[_Node]]]:
+def _grid(table: _Node, merged: dict[tuple[int, int], tuple[int, int]] | None = None
+          ) -> tuple[list[list[str]], list[tuple[_Node, str, int]], list[list[_Node]]]:
+    """`merged` 를 주면 가로로 병합된 수치 칸의 (행, 열) → (첫 열, 끝 열)을 거기에 적는다."""
     rows = _rows(table)
     if len(rows) > MAX_ROWS:
         raise _Limit
@@ -283,6 +364,8 @@ def _grid(table: _Node) -> tuple[list[list[str]], list[tuple[_Node, str, int]], 
                         # 충돌을 옆으로 밀면 다른 벤치마크의 숫자로 둔갑한다.
                         raise _Limit
                     occupied[rr, cc] = value
+                    if merged is not None and cs > 1 and re.search(r'\d', value):      # 값인지는 읽는 쪽이 정한다 — "≈ 88" 도 값이다
+                        merged[rr, cc] = (col, col + cs - 1)
             col += cs
     return ([[occupied.get((r, c), '') for c in range(width)] for r in range(len(rows))],
             rows, originals)
@@ -338,7 +421,8 @@ def _repeated_headers(grid: list[list[str]], originals: list[list[_Node]], start
         if any(_value_like(t) or _STATUS_RE.fullmatch(t) for t in rest) or not _ruled(originals[r]):
             continue
         # 열이 둘뿐이면 "서로 다른 글 둘"을 볼 수 없다 — 첫 칸이 맨 위 머리와 똑같을 때만("Method | Accuracy" … "Method | RMSE") 머리로 본다
-        if len(set(rest)) < 2 and not (width == 2 and rest and grid[r][0] in corner):
+        renamed = _renames_level(grid, originals, start, r, found[-1] if found else None)
+        if len(set(rest)) < 2 and not (width == 2 and rest and grid[r][0] in corner) and not renamed:
             continue
         filled = [c for c in range(1, width) if grid[r][c]]
         if sum(c in numeric for c in filled) * 2 < len(filled):
@@ -346,10 +430,40 @@ def _repeated_headers(grid: list[list[str]], originals: list[list[_Node]], start
         below = next((k for k in range(r + 1, len(grid)) if not _full_width(originals[k], width)), None)
         if below not in value_rows or (grid[r][0] and grid[below][0] == grid[r][0]):
             continue
-        if named & set(grid[r]) or not crowded:
+        if named & set(grid[r]) or not crowded or renamed:       # 이름만 바뀐 단은 병합 모양이 근거라 줄이 빽빽한 표에서도 받는다
             found.append(r)
             named |= {t for t in grid[r] if t}
     return found
+
+
+def _merges(row: list[str]) -> tuple[int, ...]:
+    """앞 칸과 같은 글이 이어지는 열 번호 — 병합 머리가 어디서 갈리는지."""
+    return tuple(c for c in range(2, len(row)) if row[c] and row[c] == row[c - 1])
+
+
+def _replaced_level(grid: list[list[str]], levels: list[int], again: int) -> int | None:
+    """다시 나온 머리 한 줄이 **이름만 바꾼** 머리 단의 행 번호 — 병합이 갈리는 자리가 같은 단이 하나일 때만. 아니면 None."""
+    merged = _merges(grid[again])
+    same = [r for r in levels if merged and _merges(grid[r]) == merged and [not t for t in grid[r][1:]] == [not t for t in grid[again][1:]]]
+    return same[0] if len(levels) > 1 and len(same) == 1 else None
+
+
+def _renames_level(grid: list[list[str]], originals: list[list[_Node]], start: int, r: int, previous: int | None = None) -> bool:
+    """전 열에 걸친 이름 하나짜리 행이 맨 위 머리의 같은 단을 바꾸는가 — "Accuracy ↑ | MAE ↓" 아래 "Atlas(병합)" 이 있는 표의 중간에 나온
+    "Nova(병합)"(2026-12-28 Codex 검토 §306: 놓치면 Nova 의 값이 전부 Atlas 성적이 된다).
+    첫 칸이 비어 있고 바로 아래 행이 자기 이름을 가질 때만 — 첫 칸이 빈 행들이 이어지면 두 겹 구획이다(`_group_rows`). 지표 이름을 지표 아닌 말로
+    바꾸는 줄("Success rate (%)" 단과 폭이 같은 "Zero-shot")은 구획 제목이라 그대로 둔다."""
+    import performance_results
+    levels = list(range(start))
+    level = _replaced_level(grid, levels, r)
+    if level is None or len(originals[r]) != 2 or grid[r][0] or r + 1 >= len(grid) or not grid[r + 1][0]:
+        return False
+    # 바로 앞에서 바뀐 이름과 견준다 — 맨 위 이름과만 견주면 Atlas → Nova → Atlas 로 돌아온 줄을 놓쳐 마지막 구획이 Nova 성적이 된다
+    old = grid[previous if previous is not None and _replaced_level(grid, levels, previous) == level else level][1]
+    new = grid[r][1]
+    if performance_results.setting_name(new):
+        return False                             # "Zero-shot"·"Fine-tuned" 는 같은 데이터셋의 실험 설정이다 — 데이터셋 이름을 지우면 옳은 값이 사라진다
+    return old != new and (not performance_results._is_metric(old) or performance_results._is_metric(new))
 
 
 def counted_name(text: str) -> bool:
@@ -489,7 +603,8 @@ def parse_tables(html: str) -> list[dict]:
                 try:
                     if not table.closed or not _safe_header_tables(table):
                         continue
-                    grid, rows, originals = _grid(table)
+                    merged: dict[tuple[int, int], tuple[int, int]] = {}
+                    grid, rows, originals = _grid(table, merged)
                 except _Limit:
                     continue
                 if not grid or not grid[0]:
@@ -502,6 +617,7 @@ def parse_tables(html: str) -> list[dict]:
                                'caption': caption, 'grid': grid, 'header_rows': start,
                                'group_rows': _group_rows(grid, originals),
                                'reheads': _repeated_headers(grid, originals, start),
+                               'merged': merged,
                                # 맨 위 전폭 제목이 본문의 전폭 구획 행과 짝이면 열 이름이 아니라 첫 구획 이름이다("Fixed View (Stay)" … "Execute after
                                # View Search", 2612.34207 표 2) — 머리로 두면 뒤 구획의 값에도 앞 구획 이름이 붙는다.
                                'lead_block': start > 1 and _full_width(originals[0], width)
@@ -521,6 +637,9 @@ def head_rows(table: dict, row: int | None = None) -> list[int]:
     while first - 1 in again:
         first -= 1
     group = list(range(first, last + 1))
+    if len(group) == 1 and (level := _replaced_level(table['grid'], rows, last)) in rows[:-1]:
+        # 윗단의 데이터셋 이름만 바뀌었다 — 옛 이름은 빼고, 아랫단(지표 이름)은 남긴다(잃으면 값을 못 붙인다)
+        return [last if r == level else r for r in rows]
     # 다시 나온 머리보다 위 단은, 값 열 전체에 걸친 한 이름("Metrics")일 때만 이어받는다 — 열 묶음 이름("LIBERO | GR1")은 새 열과 짝이 맞는지 모른다.
     upper = [r for r in rows[:max(0, len(rows) - len(group))] if len({t for t in table['grid'][r][1:] if t}) == 1]
     if not upper and len(group) == 1 and _same_grouping(table['grid'], rows, last):
@@ -604,6 +723,15 @@ def _label_parts(table: dict, row: int) -> tuple[str, str]:
 _NAME_START = re.compile(r'(?!\\(?:math|text|bm|boldsymbol|underline|color|bf))\\?[^\W\d_]')
 
 
+def _shared_value(table: dict, row: int, col: int) -> bool:
+    """여러 열에 걸쳐 병합된 수치 칸인가. 열 이름이 서로 다르면 어느 열의 값인지 모르니 버린다 — Accuracy ↑ 와 MAE ↓ 에 걸친 88 이 두 지표의 값으로
+    각각 저장됐다(2026-12-28 Codex 검토 §306). 열 이름이 모두 같으면 한 값이므로 첫 열만 쓴다."""
+    first, last = (table.get('merged') or {}).get((row, col), (col, col))
+    if first == last:
+        return False
+    return col != first or len({tuple(column_path(table, c, row)) for c in range(first, last + 1)}) > 1
+
+
 def find_cells(table: dict, row_pred: Callable[[str], bool],
                col_pred: Callable[[list[str]], bool]) -> list[dict]:
     """행·열 조건을 동시에 만족한 본문 교차 셀만 반환해 인접 수치 혼동을 막는다."""
@@ -628,7 +756,7 @@ def find_cells(table: dict, row_pred: Callable[[str], bool],
                 if c < values and _NAME_START.match(text):
                     continue
                 value = cell_number(text)
-                if value is not None:
+                if value is not None and not _shared_value(table, r, c):
                     found.append({'row': r, 'col': c, 'row_label': label,
                                   'column_path': path.copy(), 'text': text, 'value': value})
     return found

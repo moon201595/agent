@@ -94,7 +94,7 @@ def test_spans_math_caption_and_missing() -> None:
                  'Table <b>1</b>: A&nbsp;&amp; B <math alttext="x"><mi>ignored</mi></math>')
     table, = at.parse_tables(html)
     assert table == {'id': 'T1', 'caption': 'Table 1: A & B x', 'header_rows': 2, 'group_rows': [],   # 빈 병합 칸 행은 구획 머리 후보가 아니다
-                     'reheads': [], 'lead_block': False,
+                     'reheads': [], 'merged': {}, 'lead_block': False,
                      'grid': [['Method', 'Bench', 'Bench'], ['Method', 'DS ↑', 'SR'],
                               ['P3-SAM', '87.2±0.3', 'N/A'], ['P3-SAM', '', '−3.1%'],
                               ['Other model', '', '']]}

@@ -119,8 +119,12 @@ def read_table(table: dict) -> list[Row]:
         lone = {i for i in lone if _DIRECTION_RE.search(_clean(grid[i][0]))} if _DIRECTION_RE.search(_clean(grid[start - 1][0])) else set()
         if lone:
             block, corner_names_block = _clean(grid[start - 1][0]), True
-    named = {**table, "header_rows": head_end}
     groups, again = set(table.get("group_rows") or []), set(table.get("reheads") or [])
+    if block and head_end == start - 1 and blanks:
+        # 머리 마지막 줄을 첫 구획 이름으로 뗐으면, 같은 모양으로 다시 나온 이름도 구획이다 — 머리로 두면 구획은 "Atlas" 로 남고 지표 이름은 "Nova" 로
+        # 바뀌어 "구획: Atlas | Star | Nova: 88" 이 된다(2026-12-28 Codex 재검토).
+        again -= {i for i in again if _only_text(grid[i]) and [not text for text in grid[i]] == blanks}
+    named = {**table, "header_rows": head_end, "reheads": sorted(again)}
     heads: list[str] = []
     rows = []
     for index in range(start, len(grid)):
@@ -154,7 +158,8 @@ def table_rows(table: dict, name: str) -> list[str]:
     if any(arxiv_tables._numeric_cell(text) and not arxiv_tables.counted_name(text) for row in grid[:start] for text in map(_clean, row)):
         return []
     out = []
-    for _, block, heads, cells in read_table(table):
+    merged = table.get("merged") or {}
+    for index, block, heads, cells in read_table(table):
         parts = [f"구획: {block}"] if block else []
         previous = None
         for col, text in enumerate(cells):
@@ -162,6 +167,13 @@ def table_rows(table: dict, name: str) -> list[str]:
             if not text or (heads[col], text) == previous:
                 continue
             previous = (heads[col], text)
+            first, last = merged.get((index, col), (col, col))
+            names = list(dict.fromkeys(filter(None, heads[first:last + 1])))
+            if len(names) > 1:
+                # 서로 다른 열에 걸쳐 병합된 값은 한 번만, 걸친 열 이름을 모두 적는다 — 열마다 되풀이하면 Accuracy 와 MAE 가 같은 값이 된다(Codex 재검토)
+                if col == first:
+                    parts.append(f"{' + '.join(names)} (병합된 칸): {text}")
+                continue
             parts.append(f"{heads[col]}: {text}" if heads[col] else text)
         if parts:
             out.append(sentence_grounding.TABLE_ROW_OPEN + " | ".join([name, *parts]) + sentence_grounding.TABLE_ROW_CLOSE)

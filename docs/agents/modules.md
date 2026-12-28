@@ -34,9 +34,9 @@
 - `digest.py` · `trend_report.py` · `email_delivery.py` — ⑨ 배달.
 - `mail_ledger.py`(발송 회차·논문 기록) · `ops_dashboard.py`(운영 화면 자료 — 화면 `review_app` 은 그리기만) ·
   `code_ladder.py`(⑦ 코드 단계: 공식→저자 연관→제3자→유사 구현→없음, 유사 구현은 표시만) · `sota_claims.py`(논문 자체 SOTA 주장 문장만, 미검증 표시) →
-  `research_frontier.py`(성능 동향 — `arxiv_tables` 표 셀 → `performance_results`(이름·값 규칙은 `test_extraction_labels.py` 가 지킨다. 거르는 규칙을 더할 때는 남겨야 할 짝도 같이 시험한다, §304) → 관측 DB `frontier_store` → 프로필·날짜마다 최대 5편 `external_evidence` 외부 비교(`research_frontier.MAX_EXTERNAL_PER_DAY`),
+  `research_frontier.py`(성능 동향 — `arxiv_tables` 표 셀 → `performance_results`(이름·값 규칙은 `test_extraction_labels.py` 가 지킨다. 거르는 규칙을 더할 때는 남겨야 할 짝도 같이 시험하고 표 전체가 아니라 열·행 단위로 거른다, §304·§306 `test_table_review_fixes.py`) → 관측 DB `frontier_store` → 프로필·날짜마다 최대 5편 `external_evidence` 외부 비교(`research_frontier.MAX_EXTERNAL_PER_DAY`),
   우열 계산 금지·"관측 범위"만) · `adoption_signals.py`(인용·공식 GitHub·HF — 성능과 섞지 않는 관측값, 판정어 없음).
-- `research_assets.py`(화·목 "참고 자료" 절 — 저장소 `<data>/research_assets/` 의 config·items·sent.jsonl, 운영자만/팀 전체 `audience`) ·
+- `research_assets.py`(화·목 "참고 자료" 절 — 저장소 `<data>/research_assets/` 의 config·items·sent.jsonl, 운영자만/팀 전체 `audience`. 장부의 `sent` 가 보낸 때의 내용이다 — 공유 폴더는 지금 목록이 아니라 이것을 싣는다, §306) ·
   `research_assets_collect.py`(주 1회 과업별 GitHub·HF 검색 → 공식 사실 → Claude 선정 → Python 근거 대조 → Codex 사실 대조, `run_daily_scan.sh` 가 **발송 뒤** 부른다.
   그 주가 끝났어도 안 보낸 ready 가 `max_items` 보다 적은 프로필은 매 근무일 보충한다 — 2026-11-19). 화·목 밖 1회 발송은 config `extra_days`.
   링크·라이선스·버전은 Python 이 API 값으로만 쓴다 — 모델 출력 스키마에 그 칸이 없다. 과업 목록(`tasks.json`)은 검색 키워드와 섞지 않는다(PROGRESS §271).

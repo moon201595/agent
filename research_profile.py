@@ -539,13 +539,14 @@ def recently_added(db_path: Path, profile_id: str, since: str) -> dict[tuple[str
     return out
 
 
-def seeds_last_tried(db_path: Path, profile_id: str, scans: int = 60) -> dict[str, str]:
+def seeds_last_tried(db_path: Path, profile_id: str) -> dict[str, str]:
     """S2 시드 → 마지막으로 **부른** 스캔 시각. 예산이 끝나 못 부른 것(not_attempted)은 세지 않는다. 실패한 호출은 부른 것이다 — 안 그러면
-    늘 실패하는 시드 하나가 맨 앞에서 예산을 계속 쓴다."""
+    늘 실패하는 시드 하나가 맨 앞에서 예산을 계속 쓴다. 남은 기록을 다 읽는다 — 최근 60회만 보면 하루 하나씩 부르는 지금(§305) 시드가 62개를 넘을 때
+    첫 시드의 기록이 밀려나 다시 맨 앞이 되고 뒤 시드는 영영 차례가 없다(2026-12-28 Codex 검토). 기록은 보존표가 180일로 자른다."""
     out: dict[str, str] = {}
     with closing(sqlite3.connect(db_path)) as con, con:
         rows = con.execute("SELECT started_at, seed_attempts FROM scan_runs WHERE profile_id=? AND seed_attempts IS NOT NULL "
-                           "ORDER BY started_at DESC LIMIT ?", (profile_id, scans)).fetchall()
+                           "ORDER BY started_at DESC", (profile_id,)).fetchall()
     for at, raw in rows:
         for x in json.loads(raw):
             if x.get("status") != "not_attempted":
@@ -954,7 +955,8 @@ def next_since(db_path: Path, profile_id: str, source: str = "arxiv",
 
     signature 를 주면 지난 실행의 키워드 지문과 대조한다. 다르면 커서를
     이어받지 않고 첫 실행처럼 과거 N일부터 다시 본다 — 새 키워드로는 과거
-    창을 검색한 적이 없기 때문이다(2026-08-31, §8-21). 지문이 없는 구형
+    창을 검색한 적이 없기 때문이다(2026-08-31, §8-21). 지난 실행이 끝까지 못 갔으면 그 시작점이 더 이를 때 그쪽을 쓴다 —
+    남아 있는 옛 키워드도 그 구간을 못 봤다(2026-12-28 Codex 검토). 지문이 없는 구형
     행이나 signature 를 안 준 호출은 종전과 똑같이 동작한다: "모르는 것"을
     "바뀌었다"로 단정해 매번 과거를 다시 훑으면 그것대로 낭비다.
     """
@@ -971,7 +973,8 @@ def next_since(db_path: Path, profile_id: str, source: str = "arxiv",
         return now - timedelta(days=default_lookback_days)
     previous = row["topic_signature"]
     if signature and previous and signature != previous:
-        return now - timedelta(days=default_lookback_days)
+        fresh = now - timedelta(days=default_lookback_days)
+        return fresh if row["status"] == "done" else min(fresh, datetime.fromisoformat(row["window_from"]))
     field = "window_to" if row["status"] == "done" else "window_from"
     cursor = datetime.fromisoformat(row[field])
     # 색인 지연만큼은 무조건 되돌아본다 — 지난 실행이 "다 봤다"고 기록한
@@ -1059,7 +1062,7 @@ def record_candidates(
 # match-v3(2026-11-02, §273): 자음 뒤 -y 의 복수 -ies 를 같은 키워드로 본다 — 적중의 뜻이 바뀌므로 올린다.
 # match-v4(2026-12-23, §298): "vision-language-action" 이 약어 VLA 도 잡고, 묶음 키워드("VLA + pruning")가 생겼고, 서로를 품는 두 표기("MVTec AD"·
 # "MVTec-AD")를 둘 다 지우던 것을 고쳤다 — 셋 다 적중의 뜻을 바꾼다.
-RANK_POLICY_VERSION = "rank-tuple-v2+match-v4+band0.1+dateband3+anchor3"   # 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
+RANK_POLICY_VERSION = "rank-tuple-v2+match-v5+band0.1+dateband3+anchor3"   # 2026-12-28 — match-v5: 약어 표의 구분자 통일·WAM 가드. 그전 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
 
 # 관측의 탈락 사유. outcome 만으로는 "왜"가 안 보인다.
 FILTER_EXCLUDE_HIT = "exclude_hit"       # 제외어 적중

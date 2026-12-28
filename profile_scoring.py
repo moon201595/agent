@@ -48,7 +48,15 @@ _Y_PLURAL_RE = re.compile(r"[A-Za-z]+[b-df-hj-np-tv-z]y", re.IGNORECASE)   # 자
 # 같은 말의 다른 표기(match-v4, 2026-12-23, §298). 어느 쪽을 키워드로 적어도 둘 다 잡는다. 최근 30일 arXiv 의 VLA 논문 494편 가운데 61편은 제목·초록에
 # 약어만 써서 VLA 계층에 못 들었고, 그중 15편은 검색조차 못 했다. 실제로 재 본 쌍만 적는다 — WAM 은 로봇 팔 이름(Barrett WAM)이기도 해서 안 넣었다.
 NOTATIONS: tuple[tuple[str, ...], ...] = (("vision-language-action", "VLA"),)
-_NOTATION_OF = {name.lower(): group for group in NOTATIONS for name in group}
+
+
+def _notation_key(name: str) -> str:
+    """매처와 같은 구분자로 푼 낱말열 — "vision language action"·"Vision_Language_Action" 도 표에서 찾는다(2026-12-28 Codex 검토:
+    공백으로 등록하면 질의와 채점 양쪽에서 VLA 가 빠졌다)."""
+    return " ".join(t for t in TOKEN_SPLIT_RE.split(name.strip().lower()) if t)
+
+
+_NOTATION_OF = {_notation_key(name): group for group in NOTATIONS for name in group}
 
 # 묶음 키워드 "맥락 + 낱말"(match-v4) — 모든 조각이 제목·초록에 있어야 걸린다. 속도·경량화 낱말(pruning·quantization)은 혼자 두면 다른 분야 논문을
 # 끌어온다. 채점에만 쓰고 검색에는 안 보낸다(`is_compound`) — 맥락 쪽 키워드가 이미 그 논문을 찾아온다.
@@ -63,7 +71,21 @@ _CONTEXTS: dict[str, tuple[str, ...]] = {
 
 def notations(keyword: str) -> tuple[str, ...]:
     """그 키워드의 모든 표기(적은 것 하나뿐이면 그것만) — 검색 질의와 매처가 같은 표를 본다."""
-    return _NOTATION_OF.get(keyword.strip().lower(), (keyword,))
+    key = _notation_key(keyword)
+    # 등록된 구분자를 그대로 남긴다 — 검색 질의는 사용자가 적은 모양으로 나간다.
+    return tuple(keyword.strip() if _notation_key(name) == key else name for name in _NOTATION_OF.get(key, (keyword,)))
+
+
+def other_wordings(tokens: str) -> set[str]:
+    """빈칸으로 나눈 소문자 낱말열을 표의 다른 표기로 바꾼 것까지 — "vla pruning" → {"vla pruning", "vision language action pruning"}.
+    두 말이 같은 방향인지 낱말 포함으로 보는 쪽(주간 관리의 연구축 비교)이 쓴다."""
+    out = {tokens}
+    for group in NOTATIONS:
+        names = [_notation_key(name) for name in group]
+        for name in names:
+            if f" {name} " in f" {tokens} ":
+                out |= {f" {tokens} ".replace(f" {name} ", f" {other} ").strip() for other in names}
+    return out
 
 
 def is_compound(keyword: str) -> bool:
@@ -137,6 +159,12 @@ def _phrase_regex(phrase: str) -> str:
 
 
 
+def mentions(keyword: str, text: str) -> bool:
+    """그 글이 핵심 키워드에 걸리나 — 매처와 다의어 가드를 함께 본다. 채점과 주간 관리의 근거 확인이 같이 쓴다(2026-12-28 Codex 검토:
+    주간 관리가 매처만 봐서 전파 망원경 VLA 논문이 vision-language-action 상향 근거로 통과했다)."""
+    return bool(keyword_pattern(keyword).search(text)) and _passes_polysemy_guard(keyword, text)
+
+
 def _find_hits(text: str, keywords: list[str]) -> list[str]:
     return [kw for kw in keywords if keyword_pattern(kw).search(text)]
 
@@ -150,8 +178,7 @@ def raw_hits(paper: dict, profile: dict) -> dict:
     score_paper 는 제외되면 core_hits 를, 무적중이면 domain_hits 를 비우므로 관측 저장과
     탐색용(②)에는 이쪽을 쓴다(2026-09-12). 다의어 가드는 score_paper 와 같은 규칙을 탄다."""
     text = _paper_text(paper)
-    core = _drop_subsumed([kw for kw in profile.get("core_topics", [])
-                           if keyword_pattern(kw).search(text) and _passes_polysemy_guard(kw, text)])
+    core = _drop_subsumed([kw for kw in profile.get("core_topics", []) if mentions(kw, text)])
     return {"core_hits": core,
             "exclude_hits": _find_hits(text, profile.get("exclude", [])),
             "domain_hits": _find_hits(text, profile.get("target_domain", []))}
@@ -477,8 +504,14 @@ _POLYSEMY_GUARDS: dict[str, tuple[str, ...]] = {
     "vision-language-action": (
         r"robot\w*", r"manipulat\w*", r"polic(?:y|ies)", r"embodied", r"driving", r"navigation", r"vision-language", r"actions?",
     ),
+    # WAM 은 로봇 팔 이름(Barrett WAM)이기도 하다(2026-12-28 Codex 검토). "robot policy" 묶음이 장비 이름만으로 섰다 — world-action model 이라는
+    # 근거가 있어야 받는다. "policy" 하나로는 부족하다: 그 팔로 policy search 를 하는 논문은 "robot policy" 쪽 표현이 스스로 잡는다.
+    "wam": (
+        r"world[\s-]+(?:action[\s-]+)?models?", r"world[\s-]+action", r"action[\s-]+models?", r"vision-language-action", r"vlas?", r"foundation models?",
+    ),
 }
 
+_GUARDS_BY_KEY = {_notation_key(name): words for name, words in _POLYSEMY_GUARDS.items()}     # 구분자가 달라도 같은 가드
 _GUARD_RE_CACHE: dict[str, re.Pattern] = {}
 
 
@@ -487,14 +520,15 @@ def _passes_polysemy_guard(keyword: str, text: str) -> bool:
         # 넓게 읽는 맥락은 **실제로 걸린 표현**이 가드를 넘어야 한다 — 그냥 건너뛰면 전파 망원경 VLA 논문이 "robot policy" 맥락이 된다(Codex 검토)
         return all(any(_passes_polysemy_guard(name, text) and keyword_pattern(name).search(text) for name in _CONTEXTS.get(part.lower(), (part,)))
                    for part in _parts(keyword))
-    guards = _POLYSEMY_GUARDS.get(notations(keyword)[0].lower())
+    key = _notation_key(keyword)
+    guards = _GUARDS_BY_KEY.get(_notation_key(_NOTATION_OF[key][0]) if key in _NOTATION_OF else key)
     if not guards:
         return True
     pat = _GUARD_RE_CACHE.get(keyword)
     if pat is None:
         pat = re.compile(r"\b(?:" + "|".join(guards) + r")\b", re.IGNORECASE)
         _GUARD_RE_CACHE[keyword] = pat
-    return bool(pat.search(text))
+    return bool(pat.search(text.replace("_", " ")))     # 밑줄은 낱말 문자라 \b 가 안 선다 — 매처는 구분자로 읽는다(2026-12-28)
 
 
 # 도메인 가점은 **계층 격차보다 작아야 한다**. 안 그러면 낮은 계층 키워드 +
@@ -588,8 +622,7 @@ def core_hits_with_weight(paper: dict, profile: dict) -> tuple[list[str], float,
     """
     text = _paper_text(paper)
     weights = profile.get("core_weights") or {}
-    matched = [kw for kw in profile.get("core_topics", [])
-               if keyword_pattern(kw).search(text) and _passes_polysemy_guard(kw, text)]
+    matched = [kw for kw in profile.get("core_topics", []) if mentions(kw, text)]
     hits = _drop_subsumed(matched)
     total = sum(float(weights.get(kw, 1.0)) for kw in hits)
     top = max((float(weights.get(kw, 1.0)) for kw in hits), default=0.0)

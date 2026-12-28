@@ -197,6 +197,11 @@ def pick_for_mail(profile_id: str, day: date, base: Path) -> list[dict]:
         return []
 
 
+# 받은 사람이 메일에서 본 칸. 장부에 그대로 남긴다 — 자료 목록은 같은 item_id 로 설명·과업·프로필이 바뀐다(2026-12-28 Codex 검토:
+# 공유 폴더가 장부의 id 로 **지금** 목록을 읽어, 보내지 않은 설명을 보낸 것으로 실을 수 있었다).
+SENT_FIELDS = ('name', 'what', 'helps', 'refs', 'task_id')
+
+
 def record_sent(profile_id: str, items: list[dict], audience: str, day: date, base: Path) -> None:
     """SMTP 가 수락한 절만 기록해 실패한 날의 자료가 다음 소개 기회를 갖게 한다."""
     if audience not in ('operator', 'all'):
@@ -208,7 +213,8 @@ def record_sent(profile_id: str, items: list[dict], audience: str, day: date, ba
         fcntl.flock(out, fcntl.LOCK_EX)
         for item in items:
             out.write(json.dumps(dict(profile_id=profile_id, item_id=item['item_id'], audience=audience,
-                                      day=day.isoformat(), sent_at=stamp), ensure_ascii=False) + '\n')
+                                      day=day.isoformat(), sent_at=stamp,
+                                      sent={k: item[k] for k in SENT_FIELDS if k in item}), ensure_ascii=False) + '\n')
         out.flush()
         os.fsync(out.fileno())
 

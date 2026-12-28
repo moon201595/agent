@@ -353,8 +353,9 @@ BUNDLE_LABEL = "(핵심 키워드 묶음)"
 # search_runs.query 의 머리. `trend_report.collection_changed_at` 이 이걸로 옛 방식(S2 keywords×N)과 가른다 — 시드가 그대로라 지문은 안 바뀐다.
 BUNDLE_QUERY_PREFIX = "S2 bulk"
 
-# 대량 검색의 연산자(+ | - " * ( ) ~). 구 안에서도 붙임표는 부정으로 읽힐 수 있어 공백으로 바꾼다 — 매처도 둘을 같게 본다.
-_BULK_OPERATORS = re.compile(r'[-+|"*()~‐-―]+')
+# 대량 검색의 연산자(+ | - " * ( ) ~)와 매처가 공백으로 보는 구분 문자(_ /). 구 안에서도 붙임표는 부정으로 읽힐 수 있어 공백으로 바꾼다 —
+# 채점은 "Vision_Language_Action" 을 띄어 쓴 것과 같게 보는데 질의만 밑줄을 남기면 한 편도 안 온다(2026-12-28, §306).
+_BULK_OPERATORS = re.compile(r'[-+|"*()~_/‐-―]+')
 
 
 def bundle_query(keywords: list[str]) -> str:

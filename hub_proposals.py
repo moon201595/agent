@@ -684,22 +684,58 @@ def sent_assets(data_dir: Path) -> dict[str, dict[str, str]]:
     """프로필별로 메일에 실제로 나간 참고 자료(item_id → 처음 보낸 날). 발송 장부(sent.jsonl)가 근거다 — 수집만 되고 안 나간 자료는 과제 세션에 보여 주지 않는다
     (메일과 같은 것을 본다). 손상된 줄은 건너뛴다 — 집계용이라 한 줄 때문에 멈추지 않는다."""
     out: dict[str, dict[str, str]] = {}
+    for row in _sent_ledger(data_dir):
+        seen, item, day = out.setdefault(row["profile_id"], {}), row["item_id"], str(row.get("day") or "")
+        if item not in seen or (day and day < seen[item]):
+            seen[item] = day
+    return out
+
+
+def _sent_ledger(data_dir: Path) -> list[dict]:
+    """발송 장부의 읽을 수 있는 줄만, 적힌 순서대로."""
     try:
         path = _inside(data_dir, "research_assets", "sent.jsonl")
     except ProposalError:
-        return out
+        return []
     if data_dir.is_symlink() or not path.is_file():
-        return out
+        return []
+    out = []
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():   # 깨진 바이트 하나가 아침 집계 · 제안을 멈추지 않게
         try:
             row = json.loads(line)
-            prof, item, day = row["profile_id"], row["item_id"], str(row.get("day") or "")
+            prof, item = row["profile_id"], row["item_id"]
         except (json.JSONDecodeError, TypeError, KeyError):
             continue
-        if rh.valid_profile(prof) and isinstance(item, str) and _ASSET_ID_RE.fullmatch(item):
-            seen = out.setdefault(prof, {})
-            if item not in seen or (day and day < seen[item]):
-                seen[item] = day
+        if isinstance(prof, str) and rh.valid_profile(prof) and isinstance(item, str) and _ASSET_ID_RE.fullmatch(item):
+            out.append(row)
+    return out
+
+
+def _untouched_since(item: dict, sent_at: str) -> bool:
+    """자료가 발송 **전에** 추가되고 검토를 마쳤나. 시각이 하나라도 없거나 못 읽으면 False — 같은 날 발송 뒤에 추가한 자료가 날짜만 견주면
+    통과했다(2026-12-28 Codex 재검토). `checked_at` 은 KST 날짜뿐이라(발송은 새벽이라 UTC 로는 전날이다) 뒤의 날이 아닌지만 본다."""
+    try:
+        sent = datetime.fromisoformat(sent_at)
+        return (all(datetime.fromisoformat(str(t)) <= sent for t in (item["added_at"], item["review"]["reviewed_at"]))
+                and str(item["checked_at"]) <= to_kst(sent).date().isoformat())
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _sent_contents(data_dir: Path, items: dict[str, dict]) -> dict[str, dict[str, dict]]:
+    """프로필 → item_id → **보낸 때의** 내용. 장부에 내용이 있으면 그것을, 내용을 안 남기던 옛 줄(2026-12-28 이전)은 자료 목록이 그 프로필 것이고
+    발송 전에 검토를 마친 그대로일 때만 목록을 쓴다. 확인이 안 되면 넣지 않는다 — 자료 목록은 같은 id 로 설명·과업·프로필이 바뀐다
+    (Codex 검토: 보내지 않은 설명과 다른 프로필의 과업 번호가 공유 문서에 실렸다)."""
+    out: dict[str, dict[str, dict]] = {}
+    for row in _sent_ledger(data_dir):
+        prof, item_id = row["profile_id"], row["item_id"]
+        content = row.get("sent") if isinstance(row.get("sent"), dict) else None
+        if content is None:
+            now = items.get(item_id) or {}
+            if now.get("profile_id") == prof and now.get("status") == "ready" and _untouched_since(now, str(row.get("sent_at") or "")):
+                content = now
+        if content is not None:
+            out.setdefault(prof, {})[item_id] = content
     return out
 
 
@@ -732,13 +768,13 @@ def render_assets(profile: str, sent: dict[str, str], items: dict[str, dict], ti
                 lines.append(f"- 무엇: {rh.plain(row.get('what'), ASSET_TEXT_CHARS)}")
                 lines.append(f"- 도움: {rh.plain(row.get('helps'), ASSET_TEXT_CHARS)}")
             else:
-                lines.append("- (자료 목록에서 지워진 항목 — 장부에만 남았다)")
+                lines.append("- (보낸 때의 내용을 확인할 수 없는 항목 — 장부의 번호만 남긴다)")
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
 
-def _asset_inputs(data_dir: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict], dict[str, dict[str, str]]]:
-    """보낸 자료 · 자료 목록 · 과업 제목(프로필별). 과업 목록이 깨졌으면 제목 없이 번호만 쓴다 — 집계는 멈추지 않는다."""
+def _asset_inputs(data_dir: Path) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, dict]], dict[str, dict[str, str]]]:
+    """보낸 자료 · 보낸 때의 내용(프로필별) · 과업 제목(프로필별). 과업 목록이 깨졌으면 제목 없이 번호만 쓴다 — 집계는 멈추지 않는다."""
     import research_assets as ra
     sent = sent_assets(data_dir)
     base = data_dir / "research_assets"
@@ -750,7 +786,7 @@ def _asset_inputs(data_dir: Path) -> tuple[dict[str, dict[str, str]], dict[str, 
         rows = None
     for prof, task_list in (rows or {}).items():
         titles[prof] = {str(r.get("task_id")): str(r.get("title") or "") for r in task_list if isinstance(r, dict) and r.get("task_id")}
-    return sent, items, titles
+    return sent, _sent_contents(data_dir, items), titles
 
 
 def write_assets(hub: Path, data_dir: Path) -> list[str]:
@@ -761,12 +797,12 @@ def write_assets(hub: Path, data_dir: Path) -> list[str]:
     if profiles:
         _inside(hub, "assets", want_dir=True)
     for prof in profiles:
-        if rh._write_if_changed(_inside(hub, "assets", f"{prof}.md"), render_assets(prof, sent.get(prof, {}), items, titles.get(prof, {}))):
+        if rh._write_if_changed(_inside(hub, "assets", f"{prof}.md"), render_assets(prof, sent.get(prof, {}), items.get(prof, {}), titles.get(prof, {}))):
             written.append(prof)
     return written
 
 
-def _asset_lines(profiles: list[str], uses: list[dict], sent: dict[str, dict[str, str]], items: dict[str, dict],
+def _asset_lines(profiles: list[str], uses: list[dict], sent: dict[str, dict[str, str]], items: dict[str, dict[str, dict]],
                  titles: dict[str, dict[str, str]], p: Any) -> list[str]:
     """과업별 "보낸 참고 자료 수 · 그중 이 과제가 기록을 남긴 수". 기록은 과제 세션이 남긴 것이지 사용자 반응이 아니다 — 판정어를 붙이지 않는다.
     과업 칸은 기록의 task 가 아니라 장부의 task_id 로 센다 — 세션이 번호를 잘못 적어도 분자가 엉뚱한 과업으로 가지 않게."""
@@ -778,7 +814,7 @@ def _asset_lines(profiles: list[str], uses: list[dict], sent: dict[str, dict[str
     for prof in profiles:
         per_task: dict[str, list[str]] = {}
         for item_id in sent.get(prof, {}):
-            per_task.setdefault(str((items.get(item_id) or {}).get("task_id") or ""), []).append(item_id)
+            per_task.setdefault(str((items.get(prof, {}).get(item_id) or {}).get("task_id") or ""), []).append(item_id)
         for task in sorted(per_task):
             got = per_task[task]
             title = titles.get(prof, {}).get(task, "")

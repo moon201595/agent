@@ -326,39 +326,43 @@ async def _process_paper(client: httpx.AsyncClient, arxiv_id: str, on_progress=N
             "reproduction": reproduction, "repro_wait_seconds": repro_wait_seconds, **verification}
 
 
+class SearchFailed(RuntimeError):
+    """검색 자체가 안 됐다 — "결과 0건"과 다르다."""
+
+
+def _papers_of(raw: str, source: str) -> tuple[list[dict], str | None]:
+    """검색 도구의 JSON → (논문, 실패 사유). 실패도 JSON 으로 와서 `papers` 만 읽으면 429 가 "결과 없음"이 된다(2026-12-28 Codex 검토)."""
+    result = json.loads(raw)
+    return result.get("papers") or [], (f"{source}: {result['error']}" if result.get("error") else None)
+
+
 async def _resolve_targets(args: argparse.Namespace) -> list[str]:
     if args.ids:
         return args.ids
 
     if args.title:
-        result = json.loads(
-            await server.arxiv_search_papers(
-                server.ArxivSearchInput(query=args.title, max_results=1)
-            )
-        )
-        papers = result.get("papers", [])
+        papers, failed = _papers_of(await server.arxiv_search_papers(
+            server.ArxivSearchInput(query=args.title, max_results=1)), "arXiv")
+        if failed:
+            raise SearchFailed(failed)
         if not papers:
             print(f"'{args.title}' 검색 결과 없음")
             return []
         return [papers[0]["arxiv_id"]]
 
     if args.keyword:
-        arxiv_res = json.loads(
-            await server.arxiv_search_papers(
-                server.ArxivSearchInput(query=args.keyword, max_results=args.top_n * 3)
-            )
-        )
-        s2_res = json.loads(
-            await server.s2_search_papers(
-                server.S2SearchInput(query=args.keyword, limit=args.top_n * 3)
-            )
-        )
-        combined = arxiv_res.get("papers", []) + s2_res.get("papers", [])
+        arxiv_papers, arxiv_failed = _papers_of(await server.arxiv_search_papers(
+            server.ArxivSearchInput(query=args.keyword, max_results=args.top_n * 3)), "arXiv")
+        s2_papers, s2_failed = _papers_of(await server.s2_search_papers(
+            server.S2SearchInput(query=args.keyword, limit=args.top_n * 3)), "Semantic Scholar")
+        failures = [f for f in (arxiv_failed, s2_failed) if f]
+        combined = arxiv_papers + s2_papers
+        if failures and not combined:      # 하나라도 실패했고 받은 것이 없으면 "없다"고 말할 수 없다
+            raise SearchFailed(" / ".join(failures))
+        if failures:
+            print(f"[경고] 일부 검색 실패 — 나머지 결과로만 고른다: {' / '.join(failures)}", file=sys.stderr)
         if not combined:
-            print(
-                f"검색 결과 없음 (arxiv={arxiv_res}, s2={s2_res}) — "
-                "외부 API 한도 초과(429)일 수 있으니 잠시 후 다시 시도할 것"
-            )
+            print(f"'{args.keyword}' 검색 결과 없음")
             return []
         ranked = json.loads(
             await server.dedupe_and_rank_papers(
@@ -444,4 +448,7 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except SearchFailed as e:
+        sys.exit(f"검색 실패 — {e}")

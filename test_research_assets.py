@@ -200,7 +200,7 @@ def test_audience_ledger_and_next_day(assets):
     ledger = [json.loads(s) for s in (assets / 'sent.jsonl').read_text().splitlines()]
     assert len(ledger) == 1 and ledger[0]['day'] == DAY.isoformat()
     assert datetime.fromisoformat(ledger[0]['sent_at']).tzinfo is not None
-    assert set(ledger[0]) == {'profile_id', 'item_id', 'audience', 'day', 'sent_at'}
+    assert set(ledger[0]) == {'profile_id', 'item_id', 'audience', 'day', 'sent_at', 'sent'}     # sent = 보낸 때의 내용(§306)
     assert not ra.pick_for_mail('team_agent', date(2026, 11, 5), assets)
     config(assets, audience='all')
     assert ra.pick_for_mail('team_agent', date(2026, 11, 5), assets) == rows
