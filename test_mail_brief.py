@@ -565,8 +565,8 @@ def test_paper_without_html_gets_a_card_from_the_stored_text(tmp_path, monkeypat
     import brief_figures
     (tmp_path / "t.txt").write_text(JOURNAL, encoding="utf-8")
     with sqlite3.connect(tmp_path / "t.db") as con:
-        con.execute("create table papers (arxiv_id text, text_path text)")
-        con.execute("insert into papers values (?,?)", (aid, str(tmp_path / "t.txt")))
+        con.execute("create table papers (arxiv_id text, text_path text, pdf_path text)")
+        con.execute("insert into papers values (?,?,?)", (aid, str(tmp_path / "t.txt"), str(tmp_path / "missing.pdf")))
     con.close()
     seen = {}
 
@@ -580,6 +580,105 @@ def test_paper_without_html_gets_a_card_from_the_stored_text(tmp_path, monkeypat
     monkeypatch.setattr(C, "make_review", lambda doc, c, figures, deadline: ({"verdict": "총평", "figure": {**figures[0], "text": "구조"}}, {}))
     out = M._one(tmp_path / "t.db", tmp_path, "team_robot", {"arxiv_id": aid, "title": "T"}, "2026-12-29", "all", M._Gate(), time.monotonic() + 60)
     assert out["plain"] and out["figure"] == {"id": "F1", "number": "1", "text": "구조", "file": None} and seen["doc"]["tables"] == {}
+
+
+def _journal_run(tmp_path, monkeypatch, spots, capture, figures="all", left=600):
+    """본문 글에 그림 1·2 의 설명이 있고 PDF 에서 spots 의 그림만 자를 수 있는 학술지 논문."""
+    import sqlite3
+    import pdf_figures
+    (tmp_path / "t.txt").write_text(JOURNAL + "\n\nFigure 2. Results by task.", encoding="utf-8")
+    (tmp_path / "t.pdf").write_bytes(b"%PDF")
+    with sqlite3.connect(tmp_path / "t.db") as con:
+        con.execute("create table papers (arxiv_id text, text_path text, pdf_path text)")
+        con.execute("insert into papers values ('pdf-0123456789',?,?)", (str(tmp_path / "t.txt"), str(tmp_path / "t.pdf")))
+    con.close()
+    offered = []
+    monkeypatch.setattr(pdf_figures, "locate", spots)
+    monkeypatch.setattr(pdf_figures, "capture", capture)
+    monkeypatch.setattr(C, "earlier_papers", lambda *a: [])
+    monkeypatch.setattr(C, "make_card", lambda *a: ({"headline": "결론"}, {"errors": []}))
+    monkeypatch.setattr(C, "make_review", lambda doc, c, figs, deadline: (offered.extend(f["number"] for f in figs) or {"verdict": "총평", "figure": {**figs[0], "text": "구조"}}, {}))
+    out = M._one(tmp_path / "t.db", tmp_path, "team_robot", {"arxiv_id": "pdf-0123456789", "title": "T"}, "2026-12-29", figures, M._Gate(), time.monotonic() + left)
+    return out["figure"], offered
+
+
+def test_journal_figure_is_cut_from_the_pdf(tmp_path, monkeypatch):
+    """그림만 자를 수 있는 것이 있으면 그 안에서 고르게 한다. 쪽 전체는 그런 그림이 하나도 없을 때다."""
+    def capture(pdf, spot, dest, timeout):
+        assert spot["parts"] == [[3, 0, 0, 9, 9]] and pdf.name == "t.pdf"
+        return {"file": dest.name, "width": 1200, "height": 700}
+    figure, offered = _journal_run(tmp_path, monkeypatch, lambda *a: {"1": {"parts": [[1, 0, 0, 9, 9]], "whole": True}, "2": {"parts": [[3, 0, 0, 9, 9]], "whole": False}}, capture)
+    assert offered == ["2"] and figure["file"] == "pdf-0123456789_F2.jpg" and figure["number"] == "2"
+
+
+@pytest.mark.parametrize("spots, capture", [
+    (lambda *a: 1 / 0, None), (lambda *a: {}, None), (lambda *a: {"1": {"parts": [[0, 0, 0, 1, 1]], "whole": False}}, lambda *a: 1 / 0)])
+def test_pdf_failure_falls_back_to_the_link(tmp_path, monkeypatch, spots, capture):
+    figure, offered = _journal_run(tmp_path, monkeypatch, spots, capture)
+    assert figure["file"] is None and figure["number"] == "1" and offered[0] == "1"
+
+
+def test_pdf_figure_needs_the_all_setting(tmp_path, monkeypatch):
+    """`cc` 설정에서는 라이선스를 확인하지 못한 그림을 붙이지 않는다. 자리도 찾지 않는다 — 시간만 쓴다."""
+    figure, _ = _journal_run(tmp_path, monkeypatch, lambda *a: pytest.fail("찾으면 안 된다"), lambda *a: pytest.fail("붙이면 안 된다"), figures="cc")
+    assert figure["file"] is None
+
+
+def test_pdf_search_leaves_time_for_the_review(tmp_path, monkeypatch):
+    """남은 시간이 평가 몫뿐이면 그림 자리를 찾지 않는다 — 평가를 못 쓰면 만든 카드까지 잃는다."""
+    seen = []
+    _journal_run(tmp_path, monkeypatch, lambda pdf, left: seen.append(left) or {}, None, left=M.REVIEW_RESERVE_S + 30)
+    assert len(seen) == 1 and seen[0] <= 30
+    (tmp_path / "b").mkdir()
+    figure, _ = _journal_run(tmp_path / "b", monkeypatch, lambda *a: pytest.fail("시간이 없다"), None, left=M.REVIEW_RESERVE_S)
+    assert figure["file"] is None
+
+
+def test_figure_capture_leaves_time_to_hand_over_the_card(tmp_path, monkeypatch):
+    """남은 시간을 그림이 다 쓰면 다 만든 카드까지 마감에 못 들어온다(Codex 재현 2026-12-29)."""
+    monkeypatch.setattr(M, "REVIEW_RESERVE_S", 0)
+    seen, spots = [], lambda *a: {"1": {"parts": [[0, 0, 0, 1, 1]], "whole": False}}
+    shot = {"file": "p.jpg", "width": 9, "height": 9, "whole": False}
+    _journal_run(tmp_path, monkeypatch, spots, lambda pdf, s, dest, left: seen.append(left) or shot, left=40)
+    assert len(seen) == 1 and seen[0] <= 40 - M.FINISH_RESERVE_S
+    (tmp_path / "b").mkdir()
+    figure, _ = _journal_run(tmp_path / "b", monkeypatch, spots, lambda *a: pytest.fail("시간이 없다"), left=M.FINISH_RESERVE_S + 4)
+    assert figure["file"] is None
+
+
+def test_text_figures_keep_number_and_caption_together():
+    """번호만 있는 줄이 다음 그림의 설명을 가져가거나, 본문 문장이 설명을 밀어냈다(Codex 재현 2026-12-29)."""
+    def read(text):
+        return {f["number"]: f["caption"] for f in C.text_figures(text)}
+    assert read("Fig. 3.\nFigure 4. Results") == {"4": "Results"}
+    assert read("FIGURE 1\nFigure 2. B") == {"2": "B"}
+    assert read("Fig. 11. shows a graph\n\nFig. 11. Actual result") == {"11": "Actual result"}
+    assert read("Fig. 5. shows a graph") == {"5": "shows a graph"}
+
+
+def test_whole_page_is_used_when_nothing_can_be_cut(tmp_path, monkeypatch):
+    """링크로 돌리지 않고 쪽 전체를 싣는다(2026-12-29 사용자 결정)."""
+    shot = {"file": "p.jpg", "width": 1100, "height": 1700, "whole": True}
+    figure, offered = _journal_run(tmp_path, monkeypatch, lambda *a: {"2": {"parts": [[1, 0, 0, 9, 9]], "whole": True}}, lambda *a: shot)
+    assert offered == ["2"] and figure["file"] == "p.jpg" and figure["whole"]
+
+
+def test_tall_figure_is_narrowed_to_fit_the_screen():
+    """긴 그림은 폭을 줄여 전체가 한 화면에 든다. 넓은 그림은 그대로다."""
+    figure = {"id": "F1", "number": "1", "text": "구조", "file": "a.jpg", "width": 1100, "height": 1700, "whole": True}
+    entry = {"id": "pdf-0123456789", "license": "", "plain": True, "figure": figure}
+    page = M._figure(entry, {})
+    assert 'width="582"' in page and "max-width:582px" in page and "그림 1이 있는 쪽 전체" in page
+    assert 'width="920"' in M._figure({**entry, "figure": {**figure, "height": 700, "whole": False}}, {})
+
+
+def test_journal_image_is_embedded(result, brief, tmp_path):
+    entry = json.loads(json.dumps(brief["entries"][1]))
+    entry.update(id="pdf-0123456789", plain=True, license="", figure={"id": "F1", "number": "1", "text": "구조", "file": "a.jpg"})
+    brief["entries"][2] = entry
+    result["papers"].append({"arxiv_id": "pdf-0123456789", "doi": "10.3390/x1", "title": "Journal"})
+    page, images = M.render(result, "로봇", brief)
+    assert 'src="cid:fig-pdf-0123456789"' in page and "fig-pdf-0123456789" in images and "원문에서 보기" not in page
 
 
 def same_look(page: str, n: int) -> None:

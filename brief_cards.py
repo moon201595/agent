@@ -134,8 +134,13 @@ def load_text(aid: str, title: str, abstract: str, text: str) -> dict:
 def text_figures(text: str) -> list[dict]:
     """본문 글에 남은 그림 설명. 그림 파일은 없고 번호와 설명만 있다."""
     found: dict[str, str] = {}
-    for m in re.finditer(r"(?m)^(?:Figure|Fig\.)\s?(\d{1,2})[.:]\s+(\S.*(?:\n(?!\s*\n|(?:Figure|Fig\.|Table)\s?\d).*){0,3})", text):
-        found.setdefault(m[1], " ".join(m[2].split())[:500])
+    # "Fig 1 . 설명"(PLOS)과 번호만 있는 줄 "FIGURE 1" + 다음 줄 제목(Frontiers)도 받는다. "Figure 1 shows" 는 문장이다
+    head = r"(?:Figure|FIGURE|Fig|FIG|Table|TABLE)\.?\s?\d"
+    for m in re.finditer(r"(?m)^(?:Figure|FIGURE|Fig|FIG)\.?\s?(\d{1,2})(?:\s?[.:|—–](?!\d)\s*|\s*\n(?=[A-Z]))(?!" + head + r")(\S.*(?:\n(?!\s*\n|" + head + r").*){0,3})", text):
+        caption = " ".join(m[2].split())[:500]
+        # "Fig. 11. shows …" 는 본문이다 — 같은 번호의 진짜 설명이 뒤에 있으면 그것을 쓴다
+        if m[1] not in found or re.match(r"[a-z]{2,}\b(?!-)", found[m[1]]) and not re.match(r"[a-z]{2,}\b(?!-)", caption):
+            found[m[1]] = caption
     return [{"id": f"F{n}", "number": n, "caption": c, "text_heavy": False} for n, c in found.items()]
 
 

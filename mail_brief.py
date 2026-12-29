@@ -22,7 +22,10 @@ import brief_cards as C
 
 BUILD_BUDGET_S = 1200               # 논문 5편을 셋씩 — 보통 4분 안팎. 넘으면 된 것까지만 싣는다
 WORKERS = 3
+REVIEW_RESERVE_S = 180              # PDF 에서 그림 자리를 찾느라 평가를 못 쓰면 카드까지 잃는다
+FINISH_RESERVE_S = 15               # 그림에 남은 시간을 다 쓰면 다 만든 카드가 마감에 못 들어온다(Codex 검토 2026-12-29)
 LEAD_RESERVE_S = 120                # 논문 카드에 다 쓰지 않고 '오늘의 요점' 몫으로 남기는 시간
+SCREEN_HEIGHT = 900                 # 그림 한 장이 차지하는 높이의 상한(px)
 SIZE_LIMIT = 99_000                 # Gmail 잘림(약 102 KB) 아래로 여유를 둔다
 _ARXIV_GAP_S = 3.0
 
@@ -70,14 +73,28 @@ class _Gate:
         self.lock.release()
 
 
-def _stored_text(db: Path, aid: str) -> str:
-    """③ 이 받아 둔 본문 글. 없으면 빈 글."""
+def _stored(db: Path, aid: str) -> tuple[str, Path | None]:
+    """③ 이 받아 둔 (본문 글, PDF). 없으면 빈 글과 None."""
     try:
         with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as con, con:
-            row = con.execute("select text_path from papers where arxiv_id=?", (aid,)).fetchone()
-        return Path(row[0]).read_text(encoding="utf-8") if row and row[0] else ""
+            row = con.execute("select text_path, pdf_path from papers where arxiv_id=?", (aid,)).fetchone() or ("", "")
+        pdf = Path(row[1]) if row[1] else None
+        return Path(row[0]).read_text(encoding="utf-8") if row[0] else "", pdf if pdf and pdf.is_file() else None
     except (OSError, ValueError, sqlite3.Error):
-        return ""
+        return "", None
+
+
+def _pdf_spots(pdf: Path | None, aid: str, deadline: float) -> dict[str, dict]:
+    """PDF 의 그림 자리(그림만 또는 그 쪽 전체). PDF 를 못 열면 빈 목록 — 그림은 링크로 간다."""
+    left = min(60.0, deadline - time.monotonic() - REVIEW_RESERVE_S)
+    if pdf is None or left < 5:
+        return {}
+    try:
+        import pdf_figures
+        return pdf_figures.locate(pdf, left)
+    except Exception as error:  # noqa: BLE001 — 샌드박스가 없거나 깨진 PDF 여도 글은 나간다
+        print(f"  [새 양식] {aid} PDF 그림 자리 못 찾음(링크로): {type(error).__name__}")
+        return {}
 
 
 def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: str, gate: _Gate, deadline: float) -> dict | None:
@@ -93,7 +110,7 @@ def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: 
             return saved
     except (OSError, ValueError):
         pass
-    page, doc, text = "", None, ""
+    page, doc, text, pdf = "", None, "", None
     if arxiv:
         try:
             with gate:
@@ -106,7 +123,7 @@ def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: 
         except Exception as error:  # noqa: BLE001 — HTML 판이 없는 arXiv 논문도 있다. 받아 둔 본문 글로 읽는다
             print(f"  [새 양식] {aid} HTML 못 받음(저장된 본문으로): {type(error).__name__}")
     if doc is None or len(doc["sentences"]) < 40:            # 학술지 논문은 처음부터 이 길이다(2026-12-29: 다섯 편 중 한 편만 옛 카드로 나갔다)
-        page, text = "", _stored_text(db, aid)
+        page, (text, pdf) = "", _stored(db, aid)
         doc = C.load_text(aid, paper.get("title") or "", paper.get("abstract") or "", text)
     if len(doc["sentences"]) < 40:
         raise ValueError("본문이 짧다")
@@ -115,16 +132,26 @@ def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: 
         print(f"  [새 양식] {aid} 카드 못 만듦: {' / '.join(map(str, log.get('fatal') or log['errors']))[:200]}")
         return None
     catalogue = [] if figures == "none" else F.catalogue(page) if page else C.text_figures(text)
+    spots = _pdf_spots(pdf, aid, deadline) if catalogue and not page and figures == "all" else {}
+    clean = {n for n, s in spots.items() if not s["whole"]}  # 그림만 자를 수 있는 것이 있으면 그 안에서 고르고, 없으면 쪽 전체를 줄여 싣는다
+    catalogue = [f for f in catalogue if f["number"] in clean] or [f for f in catalogue if f["number"] in spots] or catalogue
     # 글자를 SVG 로 얹은 그림은 글이 겹쳐 보인다. 피하라고 적어 줘도 모델이 골랐다(2612.33811 그림 1, 2026-12-23) — 모델에게 보여 주지 않는다.
     # 그런 그림뿐인 논문은 그림 없이 간다: 2612.33911 그림 1 은 arXiv 변환이 글자 자리를 잃어 마름모 속 글이 밖으로 나왔다(글꼴을 바꿔도 같음)
     catalogue = [f for f in catalogue if not f["text_heavy"]]
     review, review_log = C.make_review(doc, card, catalogue, deadline)
     licence, figure = F.license_of(page) if page else "", None
     pick = (review or {}).pop("figure", None)
+    if pick and pick["number"] in spots and (left := deadline - time.monotonic() - FINISH_RESERVE_S) >= 5:
+        try:
+            import pdf_figures
+            shot = pdf_figures.capture(pdf, spots[pick["number"]], base / "img" / f"{aid}_{pick['id']}.jpg", min(60.0, left))
+            figure = {**shot, "number": pick["number"], "text": pick["text"], "id": pick["id"]}
+        except Exception as error:  # noqa: BLE001
+            print(f"  [새 양식] {aid} PDF 그림 {pick['id']} 실패(링크로): {type(error).__name__}")
     if pick and page and (figures == "all" or _shareable(licence)):
         try:
             with gate:
-                left = deadline - time.monotonic()
+                left = deadline - time.monotonic() - FINISH_RESERVE_S
                 if left < 5:
                     raise C.OutOfTime("마감")
                 shot = F.capture(aid, page, pick["id"], base / "img" / f"{aid}_{pick['id']}.jpg", min(90.0, left))
@@ -338,7 +365,7 @@ def _figure(x: dict, images: dict, link: str = "") -> str:
     f = x["figure"]
     if not f:
         return ""
-    source = f"논문 그림 {f['number']}"
+    source = f"논문 그림 {f['number']}" + ("이 있는 쪽 전체" if f.get("whole") else "")
     if not f.get("file"):
         where = link if x.get("plain") else f'https://arxiv.org/html/{x["id"]}#{f["id"]}'
         return f'<div style="margin-top:12px;">{_a(where, f"{source} 원문에서 보기" if where else source, ACC)}{f"<br>{e(f['text'])}" if x.get("plain") and f["text"] else ""}</div>'
@@ -346,7 +373,9 @@ def _figure(x: dict, images: dict, link: str = "") -> str:
     images[cid] = f["file"]
     text = f["text"].rstrip(".")
     credit = source + (f"({x['license']}, 화면 캡처)" if x["license"].upper().startswith("CC") else "(화면 캡처)")
-    return (f'<img src="cid:{cid}" width="920" alt="{e((text or source)[:60])}" style="display:block;width:100%;height:auto;margin:14px 0 4px;">'
+    # 세로로 긴 그림은 폭을 줄여 한 화면에 전체가 들어오게 한다(2026-12-29 사용자 결정 "전체적인 이미지 사이즈를 줄이면 되지")
+    wide = min(920, round(SCREEN_HEIGHT * f["width"] / f["height"])) if f.get("width") and f.get("height") else 920
+    return (f'<img src="cid:{cid}" width="{wide}" alt="{e((text or source)[:60])}" style="display:block;width:100%;max-width:{wide}px;height:auto;margin:14px 0 4px;">'
             f'<div style="color:{SUB};">{e(f"{text}. {credit}" if text else credit)}</div>')
 
 

@@ -211,7 +211,7 @@ def _shoot(url: str, doc: str, figure_id: str, deadline: float) -> bytes:
             browser.close()
 
 
-def shrink(png: bytes) -> tuple[bytes, int, int]:
+def shrink(png: bytes, max_height: int = MAX_HEIGHT) -> tuple[bytes, int, int]:
     """둘레의 흰 여백을 잘라 JPEG 로. (내용, 폭, 높이). 거의 빈 그림이면 ValueError."""
     from PIL import Image, ImageChops
     image = Image.open(io.BytesIO(png)).convert("RGB")
@@ -220,7 +220,7 @@ def shrink(png: bytes) -> tuple[bytes, int, int]:
         raise ValueError("빈 그림")
     pad = 12
     image = image.crop((max(0, bounds[0] - pad), max(0, bounds[1] - pad), min(image.width, bounds[2] + pad), min(image.height, bounds[3] + pad)))
-    ratio = min(1.0, WIDTH / image.width, MAX_HEIGHT / image.height)
+    ratio = min(1.0, WIDTH / image.width, max_height / image.height)
     if ratio < 1:
         image = image.resize((round(image.width * ratio), round(image.height * ratio)), Image.LANCZOS)
     data = b""
