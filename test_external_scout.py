@@ -812,6 +812,14 @@ def test_axis_mail_evidence_prefers_missed_then_latest_and_limits_two(tmp_path, 
         {"title": "Missed second", "link": "https://arxiv.org/abs/2609.99992", "stage": "관련인데 자리에서 밀림"}]
 
 
+def test_mail_lists_five_missed_papers_but_reports_the_total(tmp_path, monkeypatch):
+    """목록은 다섯 편까지만 싣는다. 전체 편수를 따로 주지 않으면 메일이 여섯 편을 다섯 편이라고 적는다(2026-12-29)."""
+    rows = [{"paper_key": f"2609.0000{i}", "title": f"P{i}", "abstract": "", "venue": "", "published": "2026-09-01", "axes": [], "gap_stage": "ranked_out"} for i in range(6)]
+    monkeypatch.setattr(es, "evidence_for_brief", lambda *a: rows)
+    got = es.mail_summary(_axis_world(tmp_path), "p", NOW)
+    assert len(got["missed"]) == 5 and got["missed_total"] == 6
+
+
 def test_watchlist_survives_empty_week_dormancy_and_profile_adoption(tmp_path):
     """이번 회차가 비어도 지난 채택을 남기고 4주 무근거·핵심어 편입 상태 및 8주 경계를 지키지 못하면 실패한다."""
     from datetime import timedelta

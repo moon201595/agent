@@ -47,6 +47,8 @@
   `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
   `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
   (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
+- `mail_weekly.py`(새 메일 양식의 주간 브리프·참고 자료·검색 기준 구역, 2026-12-29 §307). 값은 `digest` 와 같은 dict 를 읽고 모양과 명사형 문구만 정한다.
+  평문과 옛 양식(비전·형식 수정본)의 문구는 `saved_digest` 가 글자 그대로 되읽으므로 여기 맞춰 바꾸지 않는다. 정찰 단계·상태를 늘리면 `STAGE`·`STATUS` 에도 넣는다.
 - `mail_brief.py`(새 메일 양식, 2026-12-23 §299 — `<data>/mail_brief/config.json` 의 `profiles` 에만, 없으면 옛 양식. 로봇·에이전트가 켜져 있다) · `brief_cards.py`(표·평가·요점, 숫자는 Python 이 원문 칸에서) ·
   `brief_figures.py`(그림은 파일이 아니라 **페이지 화면 캡처** — 파일은 뒤집혀 있을 수 있다) · `brief_trends.py`(지난 메일 글을 이어받아 달라진 문장만). 시험 발송은 `scripts/send_brief_test.py`(한 사람, 장부 안 바꿈).
   단위는 `brief_cards.percent`·`points` 가 정한다 — 표 제목의 (%) 를 모든 열에 붙이지 않는다. 그림은 cid 로 붙이고 링크 감사는 그 메일의 cid 만 통과시킨다.

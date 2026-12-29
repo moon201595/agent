@@ -986,4 +986,4 @@ def mail_summary(db: Path, profile_id: str, now: datetime, days: int = 7) -> dic
             "axes": axes,
             "watch": [w for w in watches if w["term"] not in groups and w["status"] != "user_out"], **({"stopped": stopped} if stopped else {}),
             "missed": [{"title": e["title"], "venue": e["venue"], "stage": STAGE_LABELS.get(e["gap_stage"], e["gap_stage"]),
-                        "link": link(e)} for e in missed[:5]]}
+                        "link": link(e)} for e in missed[:5]], "missed_total": len(missed)}

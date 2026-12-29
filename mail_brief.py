@@ -448,8 +448,18 @@ def _others(result: dict, level: dict) -> str:
     return _white("그 밖의 논문", f'<ul style="margin:0;padding-left:20px;">{items}</ul>', "초록만 읽음") if items else ""
 
 
+def _more_sections(result: dict, day: str) -> str:
+    """참고 자료·검색 기준 겹침·주간 브리프(`mail_weekly`, 2026-12-29). 그리다 실패하면 옛 양식의 구역을 싣는다 — 논문 카드까지 옛 양식으로 떨어지지 않게."""
+    try:
+        import mail_weekly
+        return mail_weekly.sections(result, day)
+    except Exception as error:  # noqa: BLE001 — 부가 구역이 메일을 막지 않는다(규칙 6)
+        print(f"  [새 양식] 주간·부가 구역 그리기 실패(옛 모양으로): {type(error).__name__}")
+        return _old_sections(result)
+
+
 def _old_sections(result: dict) -> str:
-    """참고 자료·검색 기준 겹침·주간 브리프는 지금 쓰는 그리기 함수를 그대로 부르고 둥근 모서리만 없앤다."""
+    """옛 양식의 그리기 함수를 그대로 부르고 둥근 모서리만 없앤다. 위가 실패했을 때만 쓴다."""
     import digest
     parts = [digest.research_assets_html(result.get("research_assets") or []), digest.daily_links_html(digest._daily_links_texts(result))]
     weekly = digest._window_html(result) + digest._external_scout_html(result) + digest._profile_changes_html(result)
@@ -464,7 +474,7 @@ def _page(result: dict, name: str, brief: dict, level: dict) -> tuple[str, dict[
     for n, paper in enumerate(result.get("papers") or [], 1):
         x = brief["entries"].get(n)
         body += _paper(n, paper, x, level, images) if x else f'<div id="p{n}">' + re.sub(r"border-radius:[^;\"]+;?", "", digest._paper_entry_html(n, paper)) + "</div>"
-    body += _others(result, level) + _old_sections(result)
+    body += _others(result, level) + _more_sections(result, brief["day"])
     filtered = digest._filtered_line(result)
     stats = f"검토한 후보 {result.get('candidates_found', 0):,}편" + (f" · {filtered}" if filtered else "")
     page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{e(name)} {_md(brief["day"])}</title></head><body bgcolor="{BG}" style="margin:0;padding:0;background:{BG};">'
