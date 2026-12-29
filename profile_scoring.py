@@ -509,6 +509,12 @@ _POLYSEMY_GUARDS: dict[str, tuple[str, ...]] = {
     "wam": (
         r"world[\s-]+(?:action[\s-]+)?models?", r"world[\s-]+action", r"action[\s-]+models?", r"vision-language-action", r"vlas?", r"foundation models?",
     ),
+    # 산업 낱말 넷과 runtime verification(2026-12-29, §308). 에이전트 프로필에 넣는 말인데 혼자 두면 진동 신호 진단·엣지 이상 탐지·공정 제어 논문이
+    # 함께 온다 — 재생 185편에서 조건 없이 24편, 조건을 걸면 17편이고 빠진 것은 LLM 을 쓰지 않는 논문이었다. "agent" 하나로는 부족하다(강화학습
+    # multi-agent 가 통과한다). "industrial agent" 는 말 자체가 좁아 조건을 두지 않는다. 지금 이 말들을 쓰는 프로필은 에이전트뿐이다 —
+    # 비전 등 다른 프로필에 "fault diagnosis" 를 넣으면 이 조건이 함께 걸린다.
+    **dict.fromkeys(("industrial automation", "predictive maintenance", "fault diagnosis", "industrial maintenance", "runtime verification"),
+                    (r"llms?", r"language[\s-]+models?", r"agentic", r"ai agents?", r"model context protocol", r"agent harness")),
 }
 
 _GUARDS_BY_KEY = {_notation_key(name): words for name, words in _POLYSEMY_GUARDS.items()}     # 구분자가 달라도 같은 가드

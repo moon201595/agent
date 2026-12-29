@@ -161,7 +161,7 @@ def test_weekly_agent_cannot_exclude_an_abbreviation_or_seed_a_compound():
 
 def test_rank_policy_version_records_match_v4():
     """적중의 뜻이 바뀌었는데 정책 버전을 안 올리면 실패한다 — 관측·건강 점검이 두 뜻을 한 기준선에 섞는다."""
-    assert "+match-v5+" in rp.RANK_POLICY_VERSION
+    assert "+match-v6+" in rp.RANK_POLICY_VERSION
 
 
 def test_astronomy_vla_is_not_a_robot_policy_context():

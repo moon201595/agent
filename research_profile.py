@@ -1062,7 +1062,7 @@ def record_candidates(
 # match-v3(2026-11-02, §273): 자음 뒤 -y 의 복수 -ies 를 같은 키워드로 본다 — 적중의 뜻이 바뀌므로 올린다.
 # match-v4(2026-12-23, §298): "vision-language-action" 이 약어 VLA 도 잡고, 묶음 키워드("VLA + pruning")가 생겼고, 서로를 품는 두 표기("MVTec AD"·
 # "MVTec-AD")를 둘 다 지우던 것을 고쳤다 — 셋 다 적중의 뜻을 바꾼다.
-RANK_POLICY_VERSION = "rank-tuple-v2+match-v5+band0.1+dateband3+anchor3"   # 2026-12-28 — match-v5: 약어 표의 구분자 통일·WAM 가드. 그전 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
+RANK_POLICY_VERSION = "rank-tuple-v2+match-v6+band0.1+dateband3+anchor3"   # 2026-12-29 — match-v6: 산업 낱말의 LLM 문맥 가드(§308). 그전 2026-12-28 — match-v5: 약어 표의 구분자 통일·WAM 가드. 그전 2026-09-21 — 띠 앵커를 받쳐 주는 적격 후보 3편(profile_scoring.band_anchor). 그전 2026-09-16 은 dateband3 까지
 
 # 관측의 탈락 사유. outcome 만으로는 "왜"가 안 보인다.
 FILTER_EXCLUDE_HIT = "exclude_hit"       # 제외어 적중

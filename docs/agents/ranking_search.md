@@ -7,7 +7,7 @@
 
 - **순위는 가중합이 아니라 튜플이다**(2026-09-11, v2 2026-09-16). `profile_scoring.rank_key` 가
   `(계층, 3일 날짜 띠, -개념 폭, -날짜, -도메인, 키)` 로 정하고 `priority` 는 설명 필드다. 띠의 기준은 그 스캔의 가장 최신 후보이고(절대 달력 아님),
-  폭은 문자열이 아니라 **개념**(robot/robotic·LLM/LLM-based 변형은 하나)으로 센다 — `rank-tuple-v2+match-v5+band0.1+dateband3+anchor3`(2026-12-28 기준). 선정 경로에 합산
+  폭은 문자열이 아니라 **개념**(robot/robotic·LLM/LLM-based 변형은 하나)으로 센다 — `rank-tuple-v2+match-v6+band0.1+dateband3+anchor3`(2026-12-29 기준). 선정 경로에 합산
   재정렬(MMR·자리 상한·문지기)을 다시 붙이면 계약이 깨진다 — `test_rank_contract.py` 가 감시한다.
 - **본문 확보 여부는 관련성이 아니다**(2026-09-11 개정). 그전에는 "초록만 있는 논문이 본문 있는
   논문의 자리를 먹지 않게" 링크 유무로 내용 자리를 갈랐다(`_eligible_for_content`, 2026-09-06 실측:
@@ -26,6 +26,8 @@
   근거 있는 상향을 거절했다, PROGRESS §273). 매처 뜻을 바꾸면 `RANK_POLICY_VERSION` 을 올린다 — 건강 점검은 새 버전이 14회·14일 찰 때까지 판정을 쉰다.
   같은 말의 약어는 `profile_scoring.NOTATIONS` 가 맡는다(match-v4, 2026-12-23, §298 — VLA 논문 12% 가 초록에 약어만 써서 계층을 잃었다). 검색 질의도 같은 표로 약어를 보낸다.
   표는 구분자와 무관하게 찾는다(match-v5, 2026-12-28, §306 — "vision language action"·"Vision_Language_Action" 도 VLA 다). WAM 은 로봇 팔 이름이기도 해 다의어 가드가 있다.
+  산업 낱말(predictive maintenance·fault diagnosis·industrial automation·industrial maintenance)과 runtime verification 은 LLM·agentic 문맥이 있을 때만 센다(match-v6, 2026-12-29, §308).
+  가드는 전 프로필 공통이다 — 비전 등 LLM 이 없는 분야에 이 말을 넣으려면 가드부터 고친다. 재생 스크립트에서 가드를 더할 때는 `_POLYSEMY_GUARDS` 가 아니라 `_GUARDS_BY_KEY` 에 넣는다.
   논문이 키워드에 걸리는지 묻는 다른 코드는 매처만 쓰지 말고 `profile_scoring.mentions`(매처 + 가드)를 쓴다 — 주간 관리가 매처만 봐서 전파 망원경 VLA 를 근거로 받았다.
 - **묶음 키워드 `맥락 + 낱말`**(match-v4, §298) — `VLA + pruning` 은 두 말이 다 있어야 걸린다. **순위에만 쓰고 검색·S2 시드·arXiv 지문에는 안 들어간다**(`scan_search.searchable`).
   묶음의 앞이 `robot policy` 이면 VLA·world action model·visuomotor policy 계열 전체로 읽는다(혼자 쓰면 글자 그대로). 주간 관리는 묶음의 가중치만 조정하고 새로 만들지 못한다.

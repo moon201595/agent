@@ -9106,6 +9106,24 @@ Microsoft PowerPoint COM 읽기 전용 열기/1920×1080 렌더28장/텍스트 �
     - 범위: 로봇 · 에이전트의 HTML 본문. 평문, 비전 프로필, 형식 수정본은 그대로다(`saved_digest` 가 옛 글자를 되읽는다). 그리다 실패하면 그 구역만 옛 모양으로 나간다.
     - 검증: `test_mail_weekly.py` 신설, 12/28 실제 자료를 PC · 휴대폰 폭으로 그려 확인. 실제 메일 앱 화면은 시안 한 통(사용자 주소)만 보냈다.
 
+308. **에이전트 키워드 조정안(B4)과 현재 목록 비교(2026-12-29, 사용자 요청 "조정안 만들어서 비교 결과 보여줘봐" · 분석 Claude · 가림 채점 Codex · 같은 날 적용)**
+    - 원인: 현재 목록(revision 37) 55개 가운데 맨 위 계층이 `agent harness` · `agent memory` 둘뿐이라 하루 5편 대부분을 차지한다. 최근 발송 4회 20편도 대부분 이 둘이었다.
+    - 조정안: 산업 5개와 `agent reliability` · `runtime enforcement` · `runtime verification` 추가(1.2), 평가 · 안전 · orchestration · context engineering · computer use · agentic RL · workflow 상향(1.2), `recursive self-improvement` 1.0, `coding agent` 0.6. 삭제 없음. 산업 낱말과 `runtime verification` 은 LLM · agentic 문맥이 있을 때만 센다(운영 적용 때 `_POLYSEMY_GUARDS` 추가 필요, `industrial agent` 는 조건 없음).
+    - 재생: 발송 37회 185편(11/03~12/29 아침), 당시 프로필 재현 38/39회. S2 시드는 모든 안에서 그대로, 새 단어는 arXiv 결과만 더했다.
+
+      | 안 | harness+memory | 산업 키워드 적중 | 회차당 주제 | 외부 화제 |
+      |---|---|---|---|---|
+      | 현재 | 55% | 0편 | 3.57 | 12편 |
+      | AG(12/22) | 27% | 39편 | 4.03 | 4편 |
+      | B4 | 26% | 14편 | 4.19 | 8편 |
+
+    - 가림 채점(gpt-6.3-astra · medium, 제목 · 초록만, 한쪽에만 있는 논문 표본 현재 40 · B4 66편): 과제 쓸모 1.70 → 1.73(p 0.90), 3점 논문 2 → 15편, 2점 이상 70% → 53%. 동향 가치 1.88 → 1.71(p 0.18, 미리 정한 손실 기준 0.2 이내). 실험 근거 1.65 → 1.23. 잡음 2 / 2편.
+    - 판정: 미리 정한 기준 가운데 외부 화제 편수가 미달. 쏠림은 풀리지만 논문 품질이 좋아졌다는 근거는 없다. B4 는 재생 목록을 본 뒤 만든 안이라 수치는 방향으로만 읽는다.
+    - 함정: 첫 재생은 동반어 조건을 `_POLYSEMY_GUARDS` 에만 넣어 적용되지 않았다 — 12/28 부터 채점은 `_GUARDS_BY_KEY` 를 본다. AG 의 산업 적중이 95편으로 나와 발견했고 전부 다시 돌렸다.
+    - 자료: `data/keyword_backtest_2026-12-29/`(커밋 밖, 기준은 `PROTOCOL.md`).
+    - 적용(같은 날, 사용자 결정 "조정안 적용해줘"): `team_agent` revision 38, 핵심 55 → 63개. 되돌리기는 revision 37. 산업 낱말 4개와 `runtime verification` 의 LLM · agentic 문맥 가드를 `_POLYSEMY_GUARDS` 에 더하고 매처 버전을 match-v6 으로 올렸다. 테스트 `test_agent_industry_words.py`.
+    - 외부 정찰 점검(미수정): 정찰 지시문이 "제조 구현 · 배치에 도움이 되는 논문"으로 한정돼 있어 agentic AI 전반의 동향을 메우지 못한다. 12/14~12/28 Hugging Face 추천 20개 이상 가운데 에이전트 관련 55편 중 우리 메일 6편, 정찰 0편이고 41편은 새 키워드에 걸리지만 순위에서 밀린다. 정찰은 주 1회 프로필당 5편 상한이다.
+
 ## 9. 폐기된 것
 
 `~/agents-retired` — 파이프라인을 직접 오케스트레이션하던 초기 구현. `pipeline.py` 가 ①~⑤ 를 `for` 루프로 돌리는 구조였고, 이는 "오케스트레이션 코드를 쓰지 않는다"는 설계와 정면으로 어긋났다.
