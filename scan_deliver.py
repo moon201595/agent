@@ -123,7 +123,7 @@ def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> 
     except Exception:
         assets = []
         print("  [참고 자료] 수신 범위 확인 실패(절 없이 발송)")
-    assets_accepted = False
+    assets_accepted = hot_sent = False
     subject_day = result.get("_research_assets_day")
     subject = mail_subject(name, datetime.fromisoformat(subject_day).replace(tzinfo=READER_TZ)) if subject_day else mail_subject(name)
     for recipient in recipients:
@@ -161,9 +161,14 @@ def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> 
             # 평문 파트에는 안내가 없었다(Codex 검토 2026-10-23: 활용 항목의 "해석·제안" 안내가 HTML 에만 있었다). 저장 평문(기록)은 그대로다.
             text = digest.readable_mail_text(digest.generate_digest(view, name))
             digest_html, images = mail_html(view, name)
+            hot_in_mail = 'id="hot"' in digest_html             # 옛 양식으로 떨어진 메일에는 칸이 없다
+            if hot_in_mail:
+                import hot_papers
+                text += "\n\n" + hot_papers.plain(result.get("hot_papers"))
             # 그림이 없으면 옛 호출 그대로다
             email_delivery.send_digest_email(text, subject, [recipient], digest_html, **({"images": images} if images else {}))
             sent += 1
+            hot_sent = hot_sent or hot_in_mail
             if view.get('research_assets'):
                 assets_accepted = True
             if links or axis_links:
@@ -179,6 +184,13 @@ def _deliver(db_path: Path, profile_id: str, result: dict, digest_text: str) -> 
             research_assets.record_sent(profile_id, assets, audience, asset_day, asset_base)
         except Exception:
             print("  [참고 자료] 발송 기록 실패(무시)")
+    if hot_sent:
+        try:
+            import hot_papers
+            import mail_brief
+            hot_papers.record_shown(mail_brief.default_base(), profile_id, result["hot_papers"]["items"], digest.reader_date())
+        except Exception as error:  # noqa: BLE001 — 기록이 없으면 다음 메일에 한 번 더 실릴 뿐이다
+            print(f"  [인기 논문] 게재 기록 실패(무시): {type(error).__name__}")
     # 동향의 '달라진 부분' 은 받은 사람이 있는 글과 견준다 — 못 보낸 날의 글은 기준이 되지 않는다(2026-12-23).
     if sent and result.get("_trend_day"):
         try:

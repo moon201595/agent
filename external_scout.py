@@ -293,7 +293,7 @@ def title_match(a: str, b: str) -> bool:
 def _official_from(row: dict, it: dict, source: str) -> dict:
     ext = row.get("externalIds") or {}
     return {"title": str(row["title"])[:300], "abstract": str(row.get("abstract") or "")[:3000],
-            "published": (row.get("publicationDate") or row.get("published") or "")[:10], "venue": str(row.get("venue") or "")[:120],
+            "published": (row.get("publicationDate") or row.get("published") or "")[:10], "published_time": str(row.get("published") or "")[:32], "venue": str(row.get("venue") or "")[:120],
             "arxiv_id": ext.get("ArXiv") or row.get("arxiv_id") or it.get("arxiv_id"),
             "doi": (ext.get("DOI") or it.get("doi") or "").lower() or None, "source": source}
 
@@ -381,6 +381,12 @@ def _identity_aliases(it: dict) -> set[str]:
     return aliases
 
 
+def same_work(a: set[str], b: set[str]) -> bool:
+    """두 별칭 묶음이 같은 논문인가. 양쪽에 arXiv 번호가 있으면 번호로만 가른다 — "… C++ Agents" 와 "… C# Agents" 는 정규화 제목이 같다(Codex 검토 2026-12-29)."""
+    x, y = ({k for k in names if re.fullmatch(r"\d{4}\.\d{4,5}", k)} for names in (a, b))
+    return bool(x & y) if x and y else bool(a & b)
+
+
 def _merge_identified(items: list[dict]) -> list[dict]:
     """조회 전에는 모르는 별칭을 조회 뒤 합치고 정찰 출처·연구축은 보존한다."""
     out: list[dict] = []
@@ -390,7 +396,7 @@ def _merge_identified(items: list[dict]) -> list[dict]:
             continue
         aliases = _identity_aliases(it)
         matches = [x for x in out if x["profile_id"] == it["profile_id"] and x["identity"] == "verified"
-                   and _identity_aliases(x) & aliases]
+                   and same_work(_identity_aliases(x), aliases)]
         for old in matches:
             if old["from_scout"]:
                 # 축 근거의 빈 링크·other 출처로 기존 논문 정찰의 서지·주장을 덮지 않는다.
@@ -421,31 +427,43 @@ def gap_stage(db: Path, profile_id: str, it: dict, discovered_at: datetime) -> t
         if len(pub) == 10 and pub > scan[1][:10]:
             return "not_yet_evaluable", scan[0]
         keys = paper_keys(it)
-        rows = []
+        rows, delivered = [], None
+        has_items = con.execute("SELECT 1 FROM sqlite_master WHERE name='mail_issue_items'").fetchone()
+
+        def mailed(names: list[str]) -> tuple | None:
+            return con.execute(
+                f"SELECT 1 FROM mail_issue_items i JOIN mail_issues m ON m.issue_id=i.issue_id WHERE m.profile_id=? AND m.sent_at<=? "
+                f"AND m.status IN ('sent','partial') AND i.paper_key IN ({','.join('?' * len(names))}) LIMIT 1", (profile_id, cutoff, *names)).fetchone() if has_items else None
         if keys:
             marks = ",".join("?" * len(keys))
             # **가장 최근 관측**이 단계를 정한다(Codex 검토 2026-09-30: 예전 reserve 가 직전 스캔의 exclude_hit 을 이겼다).
             # 증분 검색이라 한 논문은 보통 처음 들어온 스캔에서 한 번만 관측된다 — 그래서 "직전 스캔 것만"이 아니라 "발견 전 마지막 관측"이다.
             rows = con.execute(f"SELECT outcome, filter_reason, scan_id FROM candidate_observations WHERE profile_id=? AND observed_at<=? "
                                f"AND paper_key IN ({marks}) ORDER BY observed_at DESC", (profile_id, cutoff, *keys)).fetchall()
-            delivered = con.execute(
-                f"SELECT 1 FROM mail_issue_items i JOIN mail_issues m ON m.issue_id=i.issue_id WHERE m.profile_id=? AND m.sent_at<=? "
-                f"AND m.status IN ('sent','partial') AND i.paper_key IN ({marks}) LIMIT 1", (profile_id, cutoff, *keys)).fetchone() \
-                if con.execute("SELECT 1 FROM sqlite_master WHERE name='mail_issue_items'").fetchone() else None
-        if not rows:
-            # ID 로 못 찾으면 제목으로(합성 ID `pdf-…` 로 들어온 논문 등). 가장 긴 낱말로 좁힌 뒤 **정규화 제목이 같을 때만**.
+            delivered = mailed(keys)
+        if not delivered:
+            # ID 로 못 찾거나 ID 로는 보낸 기록이 없으면 제목으로(합성 ID `pdf-…` 로 들어온 논문 등). 가장 긴 낱말로 좁힌 뒤 **정규화 제목이 같을 때만**.
             title = _norm_title((it.get("official") or {}).get("title") or it["title"])
             longest = max(title.split(), key=len) if title else ""
             if len(longest) >= 5:
-                rows = [(o, f, sid) for o, f, t, sid in con.execute(
-                    "SELECT outcome, filter_reason, title, scan_id FROM candidate_observations WHERE profile_id=? AND observed_at<=? "
-                    "AND title LIKE ? ORDER BY observed_at DESC", (profile_id, cutoff, f"%{longest}%")).fetchall() if _norm_title(t) == title]
-    if not keys:
-        delivered = None
+                found = [(o, f, sid, k) for o, f, t, sid, k in con.execute(
+                    "SELECT outcome, filter_reason, title, scan_id, paper_key FROM candidate_observations WHERE profile_id=? AND observed_at<=? "
+                    "AND title LIKE ? ORDER BY observed_at DESC", (profile_id, cutoff, f"%{longest}%")).fetchall() if _norm_title(t) == title and same_work({*keys, "title:" + title}, {str(k), "title:" + title})]
+                rows = rows or [r[:3] for r in found]
+                # DOI 로 들어와 이미 보낸 논문이 arXiv 번호로 다시 오면 발송 기록의 열쇠가 다르다(Codex 검토 2026-12-29).
+                if found:
+                    delivered = mailed(sorted({r[3] for r in found}))
     # 배달은 관측이 아니라 **발송 기록**으로 본다 — 관측은 발송 전에 저장되므로 선정(content)이 곧 배달이 아니다(Codex 검토 2026-09-30).
     if delivered:
         return "already_captured", (rows[0][2] if rows else scan[0])
     if not rows:
+        # 시각까지 아는 논문은 시각으로 본다 — 같은 날 마지막 검색 뒤에 나온 논문은 놓친 것이 아니다(Codex 검토 2026-12-29).
+        try:
+            at, ran = (datetime.fromisoformat(str(x).replace("Z", "+00:00")) for x in ((it.get("official") or {}).get("published_time") or (it.get("official") or {}).get("published") or "", scan[1]))
+            if at.tzinfo and ran.tzinfo and at > ran:
+                return "not_yet_evaluable", scan[0]
+        except ValueError:
+            pass
         # 관측이 없고, 그 프로필의 가장 이른 검색 창보다 먼저 나온 논문이면 잡을 기회가 없었다 — 놓침이 아니다(2026-10-08).
         # 검색 창(window_from)으로 본다: 첫 스캔도 며칠 앞까지 검색하므로 스캔 시각으로 자르면 실제로 잡은 논문까지 빠진다.
         try:
@@ -769,7 +787,7 @@ def evidence_for_brief(db: Path, profile_id: str, now: datetime, days: int = 7) 
 
 def _observation_items(rows: list, latest_run: str | None = None) -> list[dict]:
     """최신 거절이 옛 승인을 되살리지 않도록 판정 전에 같은 논문을 제거한다."""
-    out, seen = [], set()
+    out, seen = [], []
     for row in rows:
         oid, key, title, stype, pub, stage, ev_json, v_json, run_id = row[:9]
         try:
@@ -783,8 +801,8 @@ def _observation_items(rows: list, latest_run: str | None = None) -> list[dict]:
         if not isinstance(official, dict):
             continue
         aliases = _identity_aliases(ev) | {key or "title:" + _norm_title(title)}
-        duplicate = bool(aliases & seen)
-        seen.update(aliases)
+        duplicate = any(same_work(aliases, s) for s in seen)
+        seen.append(aliases)
         if duplicate or ev.get("identity") != "verified" or v.get("verdict") != "verified" or not v.get("relevant"):
             continue
         out.append({"paper_key": key, "title": official.get("title") or title, "abstract": official.get("abstract") or "",

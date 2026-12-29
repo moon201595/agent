@@ -102,6 +102,18 @@ def _no_real_sota_lookups(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_hot_papers(monkeypatch):
+    """인기 논문(2026-12-29)은 httpx 를 직접 부른다. 스캔·주간 관리 테스트가 실제 Hugging Face 를 치지 않게 막고 실행 중 캐시도 비운다."""
+    import hot_papers
+
+    def refuse(day, timeout):
+        raise ConnectionError("테스트에서 실제 인기 논문 받기")
+    monkeypatch.setattr(hot_papers, "_real_get", hot_papers._get, raising=False)
+    monkeypatch.setattr(hot_papers, "_get", refuse)
+    monkeypatch.setattr(hot_papers, "_CACHE", {})
+
+
+@pytest.fixture(autouse=True)
 def _no_real_research_assets_collect(monkeypatch):
     """참고 자료 수집기(2026-11-02)는 `code_finder` 를 안 거치고 gh·httpx·모델 CLI 를 직접 부른다 — 위의 차단이 안 닿는다. 그날 테스트 하나가
     `main()` 을 불러 실제 gh 검색·헤드리스 모델 호출을 탔다. 받기 두 함수와 CLI 한 곳을 막는다. 수집기 테스트는 가짜 Fetcher·Runner 를 넘기고,

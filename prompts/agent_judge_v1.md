@@ -20,7 +20,7 @@ deep learning·detection 같은 방법·일반 용어는 관련 논문도 막으
 근거: R=반응 논문, X=탈락 논문 보조 자료, K=기존 키워드 관측, T=trend.records, E=external.items(외부 정찰이 찾고 검증된 외부 연구), A=external.axis_reactions(메일 연구축 버튼 반응).
 K의 용어가 `A + B` 꼴이면 두 말이 함께 나온 논문만 잡는 묶음이다(검색에는 안 쓰고 순위에만 쓴다). 사용자가 정한다 — 가중치만 조정하고 새로 만들지 않는다.
 K에 counted_from이 있으면 그날 더한 키워드이고 hits_28d는 그날 뒤 스캔만 센 값이다. 적중이 적다는 이유로 내리거나 지우는 제안은 거절한다.
-E의 title·abstract는 Semantic Scholar 공식 자료다. gap_stage는 Python이 발견 직전 스캔 기준으로 판정한 우리 검색의 놓침 단계다:
+E의 title·abstract는 Semantic Scholar 공식 자료다. 단 source_type이 hf_papers인 E는 Hugging Face Papers의 upvote 상위 논문을 Python이 받은 것이고 내용·관련성 검증은 거치지 않았다. upvotes는 관심도일 뿐 품질이나 가중치의 근거가 아니니, 프로필 주제에 맞는지 초록으로 직접 판단한다. gap_stage는 Python이 발견 직전 스캔 기준으로 판정한 우리 검색의 놓침 단계다:
 not_retrieved(검색 소스가 못 가져옴), no_core_hit(가져왔으나 핵심어 미적중), ranked_out(자리에서 밀림), excluded(제외어), already_captured(이미 메일로 감).
 E에는 정찰 모델의 평가·순위가 없다. 외부 발견은 사용자 취향이 아니다 — 반응(R)과 충돌하면 반응을 따른다.
 trend에는 window_movement(최근 창/직전 창), emerging_terms, reserve_terms(최근 실행 자리 밖 후보),

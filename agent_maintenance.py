@@ -365,6 +365,22 @@ def build_brief(db: Path, profile_id: str, now: datetime | None = None) -> Brief
                          "source_type": e["source_type"], "published": e["published"], "gap_stage": e["gap_stage"],
                          "manufacturing_relation": e["manufacturing_relation"], "candidate_terms": e["candidate_terms"],
                          "performance_verified": e["performance_verified"]})
+    # 인기 논문 가운데 검색이 놓친 것(2026-12-29). 받아들이는 조건(놓친 E 2편 이상·가중치 0.7 이하)은 정찰 근거와 같고 `validate` 가 강제한다.
+    import hot_papers
+    # 정찰이 이미 찾은 논문이 두 편으로 세이지 않게. 개정판은 제목이 달라 arXiv 번호까지 본다(Codex 검토).
+    known = [{*e["_aliases"], "title:" + external_scout._norm_title(e["title"])} for e in external_items]
+    for p in hot_papers.for_brief(db, profile_id, now):
+        names = external_scout._identity_aliases({"arxiv_id": p["arxiv_id"], "title": p["title"], "official": {"title": p["title"]}})
+        if any(external_scout.same_work(names, k) for k in known):
+            continue
+        known.append(names)
+        eid = f"E{len(external_ids) + 1}"
+        full[eid] = f"{p['title']}. {p['abstract']}"
+        texts[eid] = f"{p['title']}. {_clip(p['abstract'], ABSTRACT_CHARS)}"
+        external_ids[eid] = {"gap_stage": p["stage"]}
+        external.append({"id": eid, "title": p["title"], "abstract": _clip(p["abstract"], ABSTRACT_CHARS), "venue": "", "source_type": "hf_papers",
+                         "published": p["published"][:10], "gap_stage": p["stage"], "manufacturing_relation": None, "candidate_terms": [],
+                         "performance_verified": None, "upvotes": p["upvotes"]})
     # 메일 연구축 버튼 반응(2026-10-12). 수신자마다 마지막 반응 하나로 센 뒤 우세한 쪽만 근거가 된다 — 같으면 신호가 아니다.
     # 검증용 글은 연구축 이름이다. 그 이름 자체가 정찰 근거 논문 2편 이상의 공식 제목·초록에서 Python 이 확인한 말이다(external_scout._axis_groups).
     axis_reactions, axis_ids = [], {}

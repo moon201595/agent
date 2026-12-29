@@ -539,3 +539,113 @@ def test_tidy_drops_a_repeated_percent_unit():
     """채운 값 뒤에 모델이 붙인 "(%)" 가 남으면 실패한다(2612.33834: "9.38–14.38%(%)로 갈리고")."""
     assert C.tidy("성공률은 9.38–14.38%(%)로 갈리고") == "성공률은 9.38–14.38%로 갈리고"
     assert C.tidy("성공률(%)은 14.38이다") == "성공률(%)은 14.38이다"
+
+
+# ── 한 통 안에서는 모든 카드가 같은 모양이다(2026-12-29 사용자 지적: 학술지 논문만 옛 카드로 나갔다) ──
+def _filler(word: str, n: int = 7) -> list[str]:
+    return [f"{word} sentence {w} is here." for w in "abcdefghij"[:n]]
+
+
+JOURNAL = "\n".join(["1. Introduction Robots need small models.", *_filler("Background"), "2. Methods 2.1.", "Calibration We calibrate each block with 40 samples.", "See Table 3.", "The rate is 2.5.",
+                     *_filler("Method", 4), "2.2. Decoding We decode.", *_filler("Decoding"), "3. Results We win.", *_filler("Result"), "4. Discussion We discuss.", *_filler("Discussion"),
+                     "References 1.", "5. Black, K. A paper.", "", "Figure 1. Overview of the pipeline."])
+
+
+def test_plain_text_sections_follow_the_expected_number_only():
+    doc = C.load_text("pdf-0123456789", "T", "", JOURNAL)
+    at_ = lambda word: C.section_of(doc, "S%04d" % (1 + next(i for i, s in enumerate(doc["sentences"]) if word in s)))      # noqa: E731
+    assert (at_("Robots"), at_("40 samples"), at_("rate is 2.5"), at_("decode"), at_("We win"), at_("Black")) == ("1절", "2.1절", "2.1절", "2.2절", "3절", "")
+    assert [f["number"] for f in C.text_figures(JOURNAL)] == ["1"]
+    assert C.section_of(C.load_text("pdf-0", "T", "", "No headings at all. Another one."), "S0001") == ""      # 모르는 위치를 "초록"이라고 적지 않는다
+
+
+@pytest.mark.parametrize("aid, html_fails", [("pdf-0123456789", False), ("2612.00009", True)])
+def test_paper_without_html_gets_a_card_from_the_stored_text(tmp_path, monkeypatch, aid, html_fails):
+    import sqlite3
+    import brief_figures
+    (tmp_path / "t.txt").write_text(JOURNAL, encoding="utf-8")
+    with sqlite3.connect(tmp_path / "t.db") as con:
+        con.execute("create table papers (arxiv_id text, text_path text)")
+        con.execute("insert into papers values (?,?)", (aid, str(tmp_path / "t.txt")))
+    con.close()
+    seen = {}
+
+    def no_page(_aid):
+        assert html_fails, "학술지 논문을 arXiv 에서 찾지 않는다"
+        raise OSError
+    monkeypatch.setattr(brief_figures, "page", no_page)
+    monkeypatch.setattr(M, "_ARXIV_GAP_S", 0)
+    monkeypatch.setattr(C, "earlier_papers", lambda *a: [])
+    monkeypatch.setattr(C, "make_card", lambda doc, earlier, deadline: (seen.update(doc=doc) or {"headline": "결론"}, {"errors": []}))
+    monkeypatch.setattr(C, "make_review", lambda doc, c, figures, deadline: ({"verdict": "총평", "figure": {**figures[0], "text": "구조"}}, {}))
+    out = M._one(tmp_path / "t.db", tmp_path, "team_robot", {"arxiv_id": aid, "title": "T"}, "2026-12-29", "all", M._Gate(), time.monotonic() + 60)
+    assert out["plain"] and out["figure"] == {"id": "F1", "number": "1", "text": "구조", "file": None} and seen["doc"]["tables"] == {}
+
+
+def same_look(page: str, n: int) -> None:
+    card_ = page[page.index(f'<div id="p{n}"'):]
+    assert card_.startswith(f'<div id="p{n}" style="background:#FFF;border:1px solid {M.EDGE};margin:0 0 26px;"><div style="background:{M.NAVY};')
+    assert "ph-card" not in page and "border-radius" not in page and page.count("<div") == page.count("</div>")
+
+
+def test_unsure_positions_are_left_blank():
+    """수치를 소절로 읽거나, 모르는 제목의 절을 앞 절로 적지 않는다(Codex 검토)."""
+    lines = ["1. Introduction We start.", "We set the threshold to 1.1.", "Then we stop.", "2. Data collection We record logs.", "Logs are long.", "3. Results We win.", "3.1. Speed It is fast."]
+    assert C.plain_sections(lines) == ["", "", "", "", "", "3", "3.1"]
+
+
+def test_sections_that_never_close_are_left_blank():
+    """제목 모양이 다르면 1절에서 멈춘다. 본문 전체를 1절이라고 적지 않는다."""
+    body = [f"Sentence {w}." for w in "abcdefghijklmnopqrstuvwxyz"]
+    assert set(C.plain_sections(["1. Introduction We start.", *body, "2 Related Work Others.", *body])) == {""}
+    skipped = C.plain_sections(["1. Introduction We start.", *body, "2. Methods 2.1.", *body, "2.2. Loss We sum.", *body, "4. Results We win.", *body])
+    assert skipped[26:30] == ["1", "2.1", "2.1", "2.1"] and "2.2" not in skipped and skipped[-1] == "4"
+
+
+def test_captions_do_not_merge():
+    figs = C.text_figures("Figure 1. First plot.\nFigure 2. Second plot with 89% accuracy.\nTable 1. Rows.")
+    assert [(f["number"], f["caption"]) for f in figs] == [("1", "First plot."), ("2", "Second plot with 89% accuracy.")]
+
+
+def test_warnings_survive_in_both_cards(result, brief, monkeypatch):
+    d = scan_deliver.digest
+    monkeypatch.setattr(d, "injection_label", lambda aid: "[본문 지시문 의심]")
+    monkeypatch.setattr(d, "coverage_label", lambda aid: "[원문 40%]")
+    monkeypatch.setattr(d, "_paper_repro_label", lambda paper: "[✗ 재현 실패]")
+    monkeypatch.setattr(d, "summary_sections", lambda aid: {"one_liner": "한 줄", "overview": [], "method": [], "setup": [], "results": [], "limits": "", "author_limits": ""})
+    result["papers"].append({"arxiv_id": "2612.00003", "title": "Failed card", "deep_status": "ok"})
+    page = M.render(result, "로봇", brief)[0]
+    assert page.count("[본문 지시문 의심]") == 2 and page.count("[원문 40%]") == page.count("[✗ 재현 실패]") == 1
+
+
+def test_journal_card_links_to_the_publisher(result, brief):
+    entry = json.loads(json.dumps(brief["entries"][1]))
+    entry.update(id="pdf-0123456789", plain=True, figure={"id": "F1", "number": "1", "text": "구조", "file": None})
+    entry["card"]["earlier"] = [{"id": "doi:10.1/old", "title": "Old", "sent": "2026-12-01", "relation": "같은 문제 다른 방법", "sentence": "문장"}]
+    brief["entries"][2] = entry
+    result["papers"].append({"arxiv_id": "pdf-0123456789", "doi": "10.3390/x1", "title": "Journal"})
+    page = M.render(result, "로봇", brief)[0]
+    same_look(page, 2)
+    assert "arxiv.org/abs/pdf-" not in page and "arxiv.org/html/pdf-" not in page and "arxiv.org/abs/doi" not in page
+    assert page.count("https://doi.org/10.3390/x1") == 2 and "https://doi.org/10.1/old" in page
+
+
+@pytest.mark.parametrize("paper, wants", [
+    ({"arxiv_id": None, "doi": "10.1145/1", "title": "Abstract <only>", "title_ko": "초록 논문 (RAG)", "deep_status": "abstract_only", "plain_ko": "쉬운 설명", "abstract_brief": "- 무엇을 하려 했는가: 목표\n- 어떻게 했는가: 방법"},
+     ["초록만 읽음", "초록 논문 (RAG)</div>", "쉬운 설명", "<b>어떻게 했는가</b><br>방법", "Abstract &lt;only&gt;", "https://doi.org/10.1145/1"]),
+    ({"arxiv_id": "2612.00003", "title": "Failed card", "deep_status": "ok", "abstract": "Plain abstract."}, ["본문 요약 없음", "Failed card", "https://arxiv.org/abs/2612.00003"]),
+    ({"title": "Nothing"}, ["본문과 초록 미확보"])])
+def test_paper_without_a_card_keeps_the_same_frame(result, brief, monkeypatch, paper, wants):
+    monkeypatch.setattr(scan_deliver.digest, "summary_sections", lambda aid: {})
+    result["papers"].append(paper)
+    page = M.render(result, "로봇", brief)[0]
+    same_look(page, 2)
+    assert all(w in page for w in wants), [w for w in wants if w not in page]
+
+
+def test_summary_is_used_when_the_card_failed(result, brief, monkeypatch):
+    monkeypatch.setattr(scan_deliver.digest, "summary_sections", lambda aid: {"one_liner": "한 줄", "overview": ["개요 문장"], "method": ["방법 문장"], "setup": [], "results": ["결과 문장"], "limits": "한계", "author_limits": ""})
+    result["papers"].append({"arxiv_id": "2612.00003", "title": "Failed card", "deep_status": "ok"})
+    page = M.render(result, "로봇", brief)[0]
+    same_look(page, 2)
+    assert "본문 요약" in page and "상세 펼쳐보기 · 개요 · 방법 · 결과 · 주의할 점" in page and "초록만 읽음</div>" not in page

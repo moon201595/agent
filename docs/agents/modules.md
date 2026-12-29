@@ -47,11 +47,14 @@
   `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
   `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
   (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
+- `hot_papers.py`(이번 주 인기 논문, 2026-12-29 §309). Hugging Face Papers 최근 7일을 Python 이 직접 받아 로봇·에이전트 메일에 하루 2편, 주간 관리일에 누락 점검 표를 싣는다.
+  검색이 놓치고 지금 키워드에도 안 걸리는 논문은 주간 관리의 E 근거(`source_type=hf_papers`)가 된다. upvote 를 순위·가중치에 넣지 않는다. 게재 기록은 `<data>/mail_brief/hot/`.
 - `mail_weekly.py`(새 메일 양식의 주간 브리프·참고 자료·검색 기준 구역, 2026-12-29 §307). 값은 `digest` 와 같은 dict 를 읽고 모양과 명사형 문구만 정한다.
   평문과 옛 양식(비전·형식 수정본)의 문구는 `saved_digest` 가 글자 그대로 되읽으므로 여기 맞춰 바꾸지 않는다. 정찰 단계·상태를 늘리면 `STAGE`·`STATUS` 에도 넣는다.
 - `mail_brief.py`(새 메일 양식, 2026-12-23 §299 — `<data>/mail_brief/config.json` 의 `profiles` 에만, 없으면 옛 양식. 로봇·에이전트가 켜져 있다) · `brief_cards.py`(표·평가·요점, 숫자는 Python 이 원문 칸에서) ·
   `brief_figures.py`(그림은 파일이 아니라 **페이지 화면 캡처** — 파일은 뒤집혀 있을 수 있다) · `brief_trends.py`(지난 메일 글을 이어받아 달라진 문장만). 시험 발송은 `scripts/send_brief_test.py`(한 사람, 장부 안 바꿈).
   단위는 `brief_cards.percent`·`points` 가 정한다 — 표 제목의 (%) 를 모든 열에 붙이지 않는다. 그림은 cid 로 붙이고 링크 감사는 그 메일의 cid 만 통과시킨다.
+  학술지 논문은 저장된 본문 글로, 본문이 없거나 카드 생성에 실패한 논문은 `_bare` 로 그린다(§310). **새 메일 안에 `digest._paper_entry_html` 을 끼우지 않는다** — 한 통에 두 모양이 섞였다.
 - **⑨ 동향 서술은 모델이 글이 아니라 구조(JSON)를 낸다**(story-v2, 2026-10-01). `trend_report.parse_story → repair_story → render_story` 가
   흐름(같은 문제를 다루는 논문 2편 이상, body 가 근거로 부른 논문만, 흐름마다 메일 카드 논문)·주변 신호를 검증하고 소제목·제목 목록을 Python 이 쓴다.
   고정 절("눈에 띄는 것·갈래·…")을 채우라는 프롬프트로 되돌리지 않는다 — 절마다 논문을 다시 골라 이야기가 끊겼다(§200).

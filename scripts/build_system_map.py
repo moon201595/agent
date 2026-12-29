@@ -143,8 +143,12 @@ BLOCKS = [
      "does": "쉽게 말하면, 연구 가치(아이디어·활용 제안), 제목·인용문 한국어 병기. 숫자가 다르면 버린다.", "takes": "카드 논문", "gives": "카드 보조 글", "note": ""},
     {"id": "brief", "layer": "read", "name": "새 양식 카드 · 평가 · 그림", "step": "④", "status": "run", "llm": True,
      "files": ["brief_cards.py", "brief_trends.py", "brief_figures.py"], "funcs": ["brief_cards.py:make_card", "brief_figures.py:capture", "brief_trends.py:compose"],
-     "does": "모델은 표 칸의 좌표와 해석만 내고 Python 이 원문 값으로 채운다. 문제·방법·평가, 원문 화면 그대로의 그림, 달라진 문장만 새로 쓰는 연구 동향을 만든다.", "takes": "arXiv HTML·지난 동향 글",
+     "does": "모델은 표 칸의 좌표와 해석만 내고 Python 이 원문 값으로 채운다. 문제·방법·평가, 원문 화면 그대로의 그림, 달라진 문장만 새로 쓰는 연구 동향을 만든다.", "takes": "arXiv HTML·저장된 본문·지난 동향 글",
      "gives": "새 양식 자료", "note": "켜진 프로필(data/mail_brief/config.json)만 돈다 — 설정이 없으면 옛 양식이다."},
+    {"id": "hot", "layer": "read", "name": "이번 주 인기 논문", "step": "⑨", "status": "run", "llm": True,
+     "files": ["hot_papers.py"], "funcs": ["hot_papers.py:build", "hot_papers.py:for_brief"],
+     "does": "Hugging Face Papers 최근 7일 upvote 상위에서 분야에 맞는 2편을 고르고, 우리 검색이 어느 단계에서 놓쳤는지 센다. 모델은 초록을 한두 문장으로 옮기기만 한다.",
+     "takes": "Hugging Face Papers 목록·키워드", "gives": "인기 논문 칸·주간 점검 표·주간 관리 근거", "note": "핵심 논문의 순위와 가중치에는 upvote 를 넣지 않는다."},
     {"id": "signal", "layer": "read", "name": "이용 신호 · 근거 상태", "step": "⑧", "status": "run", "llm": False,
      "files": ["adoption_signals.py", "paper_observations.py", "evidence_state.py", "daily_links.py"], "funcs": [],
      "does": "인용·공식 저장소·HF 를 성능과 섞지 않고 보이고, 보낸 뒤 근거 상태 변화를 알린다.", "takes": "논문", "gives": "관측 줄", "note": ""},
@@ -306,7 +310,7 @@ EDGES = [
 
 # 모델을 부르는 모듈을 코드에서 찾는 모양 — 구조도 표시와 시험이 같은 기준을 쓴다.
 LLM_CALL_RE = re.compile(r"\b(?:summarize_engine|se)\.(?:call_gemini|call_groq|complete|translate_ko|summarize_abstract|_post_gemini|_post_groq)\("
-                         r"|narrative_engine\.generate\(|HeadlessRunner\(|_run_agent\(|\"codex\", \"exec\"|which\(\"claude\""
+                         r"|narrative_engine\.generate\(|HeadlessRunner\(|\bask_twice\(|_run_agent\(|\"codex\", \"exec\"|which\(\"claude\""
                          r"|async def call_gemini\(")
 
 

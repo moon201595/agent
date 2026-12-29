@@ -126,6 +126,53 @@ def load(aid: str, title: str, abstract: str, html: str) -> dict:
     return {"id": aid, "title": title, "abstract": abstract or "", "sentences": sentences, "tables": tables}
 
 
+def load_text(aid: str, title: str, abstract: str, text: str) -> dict:
+    """HTML 이 없는 논문(학술지 PDF)을 저장된 본문 글로 읽는다. PDF 글에서는 표의 칸을 믿을 만하게 되살릴 수 없어 표 없이 간다."""
+    return {"id": aid, "title": title, "abstract": abstract or "", "sentences": sg.segment_sentences(text), "tables": {}, "plain": True}
+
+
+def text_figures(text: str) -> list[dict]:
+    """본문 글에 남은 그림 설명. 그림 파일은 없고 번호와 설명만 있다."""
+    found: dict[str, str] = {}
+    for m in re.finditer(r"(?m)^(?:Figure|Fig\.)\s?(\d{1,2})[.:]\s+(\S.*(?:\n(?!\s*\n|(?:Figure|Fig\.|Table)\s?\d).*){0,3})", text):
+        found.setdefault(m[1], " ".join(m[2].split())[:500])
+    return [{"id": f"F{n}", "number": n, "caption": c, "text_heavy": False} for n, c in found.items()]
+
+
+_SECTION_WORD = (r"Related|Background|Prelimin|Literature|Theor|Problem|Material|Method|Proposed|System|Approach|Framework|Overview|Implementation|Experiment|Evaluation|"
+                 r"Result|Ablation|Discussion|Limitation|Conclusion|Future")
+
+
+def plain_sections(sentences: list[str]) -> list[str]:
+    """문장마다 속한 절 번호. PDF 글은 절 제목이 "3. Methods 3.1." 처럼 앞뒤 문장에 섞인다 — 지금 절 바로 다음에 올 번호만 절로 받아
+    "2.5." 같은 수치나 목록 번호를 절로 읽지 않는다. 모르는 제목("2. Data collection")이면 절인지 목록인지 알 수 없어 다음 절까지 비운다 —
+    틀린 절 번호보다 빈 칸이 낫다(Codex 검토 2026-12-29). 못 찾은 위치를 "초록"이라고 적지도 않는다."""
+    top, sub, sure, out, jumped = 0, 0, True, [], set()
+    for sent in sentences:
+        if re.match(r"References\b", sent) and top:
+            top, sub = -1, 0                                 # 참고문헌부터는 번호를 읽지 않는다
+        for m in re.finditer(r"(?<![\w.])(\d{1,2})(?:\.(\d{1,2}))?\.(?=\s+[A-Z]|$)", sent) if top >= 0 else ():
+            if re.search(r"(?:Table|Figure|Fig\.|Eq\.|Equation|Section|Algorithm|Step)\s*$", sent[:m.start()]):
+                continue
+            a, b, rest = int(m[1]), int(m[2] or 0), sent[m.end():]
+            if b:
+                # "threshold to 1.1." 의 수치와 가른다 — 소절 번호 앞에는 소문자 낱말이나 등호가 오지 않는다
+                if (a, b) in ((top, sub + 1), (top + 1, 1)) and not re.search(r"(?:\b[a-z]\S*|[=<>≤≥≈±×])\s*$", sent[:m.start()]):
+                    top, sub, sure = a, b, True
+            elif a == top + 1 and re.match(r"\s+(?:Introduction|" + _SECTION_WORD + ")" if top else r"\s+Introduction|\s*$", rest) \
+                    or not m.start() and top and top + 1 < a <= top + 3 and re.match(r"\s+(?:" + _SECTION_WORD + ")", rest):
+                if a > top + 1:                              # 사이의 제목을 못 읽었다 — 앞 구간이 어디서 끝났는지 모른다
+                    jumped.add(f"{top}.{sub}" if sub else str(top))
+                top, sub, sure = a, 0, True
+            elif a == top + 1 and top and not m.start():
+                sure = False
+        out.append("" if top <= 0 or not sure else f"{top}.{sub}" if sub else str(top))
+    # 제목 모양이 다른 논문("2 Related Work", "II. METHOD")은 1절에서 멈춘 채 끝까지 간다. 한 절이 전체의 4분의 1을 넘으면 다음 제목을 놓친 것으로 본다
+    size = Counter(out)
+    good = {x for x in size if x and x not in jumped and size[x] * 4 <= max(len(out), 40)} if any(x and not x.startswith("1") for x in size) else set()
+    return [x if x in good else "" for x in out]
+
+
 def label_of(heads: list[str], cells: list[str]) -> tuple[str, str]:
     """행 이름(첫 글자 칸)과 나머지 속성 칸("Pretrain: Yes"). 첫 수치 앞까지만 본다."""
     left = []
@@ -743,6 +790,13 @@ def section_of(doc: dict, src: str) -> str:
             if table is None:
                 continue
             label = table_no(table["id"])
+        elif doc.get("plain"):
+            if "sections" not in doc:
+                doc["sections"] = plain_sections(doc["sentences"])
+            sec = doc["sections"][min(int(n), len(doc["sections"])) - 1]
+            if not sec:
+                continue
+            label = f"{sec}절"
         else:
             label = "초록"
             for k in range(min(int(n), len(doc["sentences"])) - 1, -1, -1):

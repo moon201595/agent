@@ -218,6 +218,33 @@ def _scout(result: dict) -> str:
                   + _watch(watch, sc.get("stopped") or []) + _rules(sc, any(x.get("_feedback_links") for x in axes + watch)), f"확인 논문 {sc['verified']}편")
 
 
+# ── 인기 논문 점검 ────────────────────────────────────────────────────────────────────
+HOT_WHY = {**WHY, "제외어 해당": "제외 키워드 일치", "발송 기록 없음": "핵심 논문 게재 기록 없음"}
+HOT_LISTED = 4
+
+
+def _hot_check(result: dict) -> str:
+    """Hugging Face 인기 논문이 우리 검색의 어느 단계에서 빠졌나(2026-12-29). 값은 `hot_papers.summary` 가 센다."""
+    c = (result.get("hot_papers") or {}).get("check")
+    if not c:
+        return ""
+    cells = (("upvote 20 이상", c["total"]), ("검색 수집", c["retrieved"]), ("핵심 키워드 일치", c["core_hit"]), ("핵심 논문 게재", c["delivered"]))
+    body = _table("<tr>" + "".join(_cell(f'<div style="color:{SUB};font-size:15px;">{a}</div><div style="font-size:22px;font-weight:700;">{n}편</div>', "width:25%;text-align:center;", GRAY)
+                                   for a, n in cells) + "</tr>", "table-layout:fixed;")
+    if c["skipped"]:
+        body += _note(f"비교 제외 {c['skipped']}편 (마지막 검색 이후 공개 또는 관측 시작 이전 논문)", "6px 0 0")
+    rows = []
+    for label, why in HOT_WHY.items():
+        group = [p for p in c["missed"] if STAGE[p["stage"]] == label]
+        if group:
+            rows.append((f"<b>{label} {len(group)}편</b> " + _dim(why),
+                         _list([_link(p["title"], f"https://arxiv.org/abs/{p['arxiv_id']}") + " " + _dim(f"upvote {p['upvotes']}") for p in group[:HOT_LISTED]])
+                         + (_note(f"외 {len(group) - HOT_LISTED}편") if len(group) > HOT_LISTED else "")))
+    if rows:
+        body += _h("미게재 논문", "사유별 upvote 상위") + _stack(rows) + _note("검색 미수집·핵심 키워드 불일치 논문은 주간 관리의 키워드 추가 검토 자료", "8px 0 0")
+    return _white("인기 논문 점검", body, "Hugging Face Papers 최근 7일")
+
+
 # ── 검색 기준 변화 ────────────────────────────────────────────────────────────────────
 def _changes(result: dict) -> str:
     view = digest._profile_changes_view(result.get("profile_changes"))
@@ -291,5 +318,5 @@ def _banner(day: str) -> str:
 
 def sections(result: dict, day: str) -> str:
     """새 양식 아래쪽 구역 전부. 자료가 없는 구역은 상자도 만들지 않는다."""
-    weekly = _flow(result) + _scout(result) + _changes(result)
+    weekly = _flow(result) + _scout(result) + _hot_check(result) + _changes(result)
     return _assets(result) + _links(result) + (_banner(day) + weekly if weekly else "") + _update(result)

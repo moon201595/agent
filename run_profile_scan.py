@@ -602,6 +602,16 @@ async def scan_and_digest(
             result["_brief"] = await asyncio.to_thread(mail_brief.build, db_path, profile_id, list(result["papers"]), digest.reader_date())
     except Exception as e:  # noqa: BLE001
         print(f"  [새 양식] 실패(옛 양식으로): {type(e).__name__}")
+    # 이번 주 인기 논문(2026-12-29) — 새 양식에만 있는 칸이다. 핵심 논문의 선정·순위에는 관여하지 않는다.
+    try:
+        if result.get("_brief"):
+            import hot_papers
+            import mail_brief
+            hot = await asyncio.to_thread(hot_papers.build, db_path, profile_id, result, datetime.now(timezone.utc), mail_brief.default_base(), is_weekly_review_day())
+            if hot:
+                result["hot_papers"] = hot
+    except Exception as e:  # noqa: BLE001 — 부가 칸이다
+        print(f"  [인기 논문] 실패(칸 없이): {type(e).__name__}")
 
     _attach_research_assets(result, profile_id)
     digest_text = digest.generate_digest(result, profile["name"] if profile else profile_id)

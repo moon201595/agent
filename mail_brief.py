@@ -70,10 +70,21 @@ class _Gate:
         self.lock.release()
 
 
+def _stored_text(db: Path, aid: str) -> str:
+    """③ 이 받아 둔 본문 글. 없으면 빈 글."""
+    try:
+        with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as con, con:
+            row = con.execute("select text_path from papers where arxiv_id=?", (aid,)).fetchone()
+        return Path(row[0]).read_text(encoding="utf-8") if row and row[0] else ""
+    except (OSError, ValueError, sqlite3.Error):
+        return ""
+
+
 def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: str, gate: _Gate, deadline: float) -> dict | None:
     import brief_figures as F
     aid = str(paper.get("arxiv_id") or "")
-    if not re.fullmatch(r"\d{4}\.\d{4,5}", aid):
+    arxiv = bool(re.fullmatch(r"\d{4}\.\d{4,5}", aid))
+    if not arxiv and not re.fullmatch(r"pdf-[0-9a-f]{6,40}", aid):      # 초록만 있는 논문은 읽을 본문이 없다 — 간이 카드(`_bare`)로 간다
         return None
     store = base / "papers" / profile_id / f"{aid}.json"
     try:
@@ -82,25 +93,35 @@ def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: 
             return saved
     except (OSError, ValueError):
         pass
-    with gate:
-        if time.monotonic() >= deadline:                     # 기다리는 사이 마감이 지났으면 새로 시작하지 않는다
-            raise C.OutOfTime("마감")
-        page = F.page(aid)
-    doc = C.load(aid, paper.get("title") or "", paper.get("abstract") or "", page)
+    page, doc, text = "", None, ""
+    if arxiv:
+        try:
+            with gate:
+                if time.monotonic() >= deadline:             # 기다리는 사이 마감이 지났으면 새로 시작하지 않는다
+                    raise C.OutOfTime("마감")
+                page = F.page(aid)
+            doc = C.load(aid, paper.get("title") or "", paper.get("abstract") or "", page)
+        except C.OutOfTime:
+            raise
+        except Exception as error:  # noqa: BLE001 — HTML 판이 없는 arXiv 논문도 있다. 받아 둔 본문 글로 읽는다
+            print(f"  [새 양식] {aid} HTML 못 받음(저장된 본문으로): {type(error).__name__}")
+    if doc is None or len(doc["sentences"]) < 40:            # 학술지 논문은 처음부터 이 길이다(2026-12-29: 다섯 편 중 한 편만 옛 카드로 나갔다)
+        page, text = "", _stored_text(db, aid)
+        doc = C.load_text(aid, paper.get("title") or "", paper.get("abstract") or "", text)
     if len(doc["sentences"]) < 40:
         raise ValueError("본문이 짧다")
     card, log = C.make_card(doc, C.earlier_papers(db, aid, doc["title"], doc["abstract"], profile_id, day), deadline)
     if card is None:
         print(f"  [새 양식] {aid} 카드 못 만듦: {' / '.join(map(str, log.get('fatal') or log['errors']))[:200]}")
         return None
-    catalogue = F.catalogue(page) if figures != "none" else []
+    catalogue = [] if figures == "none" else F.catalogue(page) if page else C.text_figures(text)
     # 글자를 SVG 로 얹은 그림은 글이 겹쳐 보인다. 피하라고 적어 줘도 모델이 골랐다(2612.33811 그림 1, 2026-12-23) — 모델에게 보여 주지 않는다.
     # 그런 그림뿐인 논문은 그림 없이 간다: 2612.33911 그림 1 은 arXiv 변환이 글자 자리를 잃어 마름모 속 글이 밖으로 나왔다(글꼴을 바꿔도 같음)
     catalogue = [f for f in catalogue if not f["text_heavy"]]
     review, review_log = C.make_review(doc, card, catalogue, deadline)
-    licence, figure = F.license_of(page), None
+    licence, figure = F.license_of(page) if page else "", None
     pick = (review or {}).pop("figure", None)
-    if pick and (figures == "all" or _shareable(licence)):
+    if pick and page and (figures == "all" or _shareable(licence)):
         try:
             with gate:
                 left = deadline - time.monotonic()
@@ -112,7 +133,7 @@ def _one(db: Path, base: Path, profile_id: str, paper: dict, day: str, figures: 
             print(f"  [새 양식] {aid} 그림 {pick['id']} 실패(그림 없이): {type(error).__name__}")
     if pick and not figure:
         figure = {"id": pick["id"], "number": pick["number"], "text": pick["text"], "file": None}
-    out = {"version": C.VERSION, "figures": figures, "id": aid, "title": doc["title"], "license": licence, "card": C.polish(card, doc),
+    out = {"version": C.VERSION, "figures": figures, "id": aid, "plain": not page, "title": doc["title"], "license": licence, "card": C.polish(card, doc),
            "review": C.polish(review, doc) if review else None, "figure": figure, "log": {"card": log, "review": review_log}}
     if review:                                              # 평가까지 된 것만 다시 쓴다 — 반쪽은 다음 실행이 새로 만든다
         store.parent.mkdir(parents=True, exist_ok=True)
@@ -130,8 +151,8 @@ def build(db: Path, profile_id: str, papers: list[dict], day: str, base: Path | 
     def job(paper: dict) -> dict | None:
         try:
             return _one(db, base, profile_id, paper, day, figures, gate, cards_by)
-        except Exception as error:  # noqa: BLE001 — 한 편의 실패는 그 편만 옛 카드로
-            print(f"  [새 양식] {paper.get('arxiv_id')} 실패(옛 카드로): {type(error).__name__}")
+        except Exception as error:  # noqa: BLE001 — 한 편의 실패는 그 편만 간이 카드로
+            print(f"  [새 양식] {paper.get('arxiv_id')} 실패(간이 카드로): {type(error).__name__}")
             return None
     # 마감이 되면 끝난 것만 갖고 나간다. `with` 로 묶으면 도는 작업이 끝날 때까지 기다려 발송이 밀린다(Codex 검토 2026-12-23). 남은 작업은
     # 저마다 가진 시간 상한(모델 호출·받기·캡처)에서 끝나고, 그 결과는 쓰지 않는다.
@@ -140,7 +161,7 @@ def build(db: Path, profile_id: str, papers: list[dict], day: str, base: Path | 
     done, late = wait(jobs, timeout=max(0.0, cards_by - time.monotonic()))
     pool.shutdown(wait=False, cancel_futures=True)
     if late:
-        print(f"  [새 양식] 마감에 못 끝낸 논문 {len(late)}편(옛 카드로)")
+        print(f"  [새 양식] 마감에 못 끝낸 논문 {len(late)}편(간이 카드로)")
     entries = {n: j.result() for n, j in enumerate(jobs, 1) if j in done and j.result()}
     if not entries:
         return None
@@ -304,13 +325,23 @@ def _code(code: list | None) -> str:
     return f'<a href="{url_attr(url)}" style="color:#FFF;">{label}</a>' if url else "공개 코드 없음"
 
 
-def _figure(x: dict, images: dict) -> str:
+def _key_link(key: str) -> str:
+    """발송 기록의 논문 열쇠 → 주소. 학술지 논문은 arXiv 번호가 아니라 `doi:` 로 적힌다."""
+    return f"https://arxiv.org/abs/{key}" if re.fullmatch(r"\d{4}\.\d{4,5}", key) else f"https://doi.org/{key[4:]}" if key.startswith("doi:") else ""
+
+
+def _a(url: str, text: str, color: str) -> str:
+    return f'<a href="{url_attr(url)}" style="color:{color};">{e(text)}</a>' if url else e(text)
+
+
+def _figure(x: dict, images: dict, link: str = "") -> str:
     f = x["figure"]
     if not f:
         return ""
     source = f"논문 그림 {f['number']}"
     if not f.get("file"):
-        return f'<div style="margin-top:12px;"><a href="https://arxiv.org/html/{x["id"]}#{e(f["id"])}" style="color:{ACC};">{e(source)} 원문에서 보기</a></div>'
+        where = link if x.get("plain") else f'https://arxiv.org/html/{x["id"]}#{f["id"]}'
+        return f'<div style="margin-top:12px;">{_a(where, f"{source} 원문에서 보기" if where else source, ACC)}{f"<br>{e(f['text'])}" if x.get("plain") and f["text"] else ""}</div>'
     cid = f"fig-{x['id'].replace('.', '-')}"
     images[cid] = f["file"]
     text = f["text"].rstrip(".")
@@ -337,7 +368,7 @@ def _related(c: dict, level: dict) -> str:
     rows = [f'<b>{e(v["name"])}</b> <span style="color:{SUB};">{e(v["what"].rstrip("."))}</span><br>{e(v["diff"])}{_cite(v["cite"])}' for v in c["versus"][:level["versus"]]]
     body = f'<div style="margin-top:4px;">{_ul(rows)}</div>' if rows else ""
     if c["earlier"]:
-        old = [f'<a href="https://arxiv.org/abs/{e(p["id"])}" style="color:{ACC};">{e((p["title"] or p["id"]).split(":")[0])}</a> '
+        old = [f'{_a(_key_link(p["id"]), (p["title"] or p["id"]).split(":")[0], ACC)} '
                f'<span style="color:{SUB};">{_md(p["sent"])} 메일 · {e(p["relation"])}</span><br>{e(p["sentence"])}' for p in c["earlier"][:level["earlier"]]]
         body += f'<div style="margin-top:12px;"><b>앞서 보낸 논문</b></div>{_ul(old)}'
     return _box("비교한 방법", body) if body else ""
@@ -363,17 +394,23 @@ def _buttons(paper: dict) -> str:
     return '<div style="margin-top:18px;">' + "".join(f'<a href="{url_attr(links[a])}" style="{style}">{e(label)}</a>' for a, label in feedback_links.ACTIONS if links.get(a)) + "</div>"
 
 
+def _warnings(paper: dict) -> str:
+    """철회·정정 이력과 본문 속 모델 대상 지시문 경고. 옛 카드에 있던 것이 새 카드에서 빠지지 않게 한다(Codex 검토 2026-12-29)."""
+    import digest
+    return " ".join(w for w in (digest._paper_retraction_label(paper), digest.injection_label(str(paper.get("arxiv_id") or ""))) if w)
+
+
 def _paper(n: int, paper: dict, x: dict, level: dict, images: dict) -> str:
     import digest
     c, r = x["card"], x["review"]
     facts = " · ".join(v for v in (e(c["kind"]), e(_environment(c["testbed"])), _code(x.get("code"))) if v)
-    warn = digest._paper_retraction_label(paper)
+    warn, link = _warnings(paper), digest.paper_link(paper)
     who = "" if x["title"].lower().startswith(c["short_name"].lower()) else f"<b>{e(c['short_name'])}</b> "
     head = (f'<div style="background:{NAVY};color:#FFF;padding:16px 20px 18px;"><div style="color:{SKY};"><b style="color:#FFF;">{n}</b> · {facts}</div>'
             + (f'<div style="color:#FFCF7A;font-weight:700;">{e(warn)}</div>' if warn else "")
-            + f'<div style="font-size:22px;font-weight:700;line-height:1.45;margin:4px 0 6px;">{e(c["headline"].rstrip("."))}</div>{who}<a href="https://arxiv.org/abs/{x["id"]}" style="color:{SKY};">{e(x["title"])}</a></div>')
+            + f'<div style="font-size:22px;font-weight:700;line-height:1.45;margin:4px 0 6px;">{e(c["headline"].rstrip("."))}</div>{who}{_a(link, x["title"], SKY)}</div>')
     # 토글(사용자 결정 2026-09-05·09-10, 12/23 재확인): 제목·두세 줄 요약·그림은 늘 보이고 나머지는 접는다. 접기를 지원하지 않는 메일(Gmail 등)에서는 모두 펼쳐져 보인다.
-    intro = f'<div>{e(c["problem"]["text"])}</div><div style="margin-top:8px;">{e(c["approach"]["text"])}{_cite(c["approach"]["cite"])}</div>' + _figure(x, images)
+    intro = f'<div>{e(c["problem"]["text"])}</div><div style="margin-top:8px;">{e(c["approach"]["text"])}{_cite(c["approach"]["cite"])}</div>' + _figure(x, images, link)
     body = ""
 
     def step(k: int, inner: str) -> str:
@@ -392,9 +429,51 @@ def _paper(n: int, paper: dict, x: dict, level: dict, images: dict) -> str:
         body += _verdict(r)
     elif c["caveats"]:
         body += _box("주의할 점", f'<div style="margin-top:4px;">{_ul([e(v["text"]) + _cite(v["cite"]) for v in c["caveats"]])}</div>')
-    more = (f'<details style="margin:14px 0 0;"><summary style="background:{SKY};color:{NAVY};font-weight:700;padding:12px 18px;cursor:pointer;">상세 펼쳐보기 · {" · ".join(re.findall(r'<b style="font-size:20px;">([^<]+)</b>', body) + (["에이전트 평가"] if r else []))}</summary>{body}</details>'
+    return _frame(n, head, intro + _more(body, bool(r)) + _buttons(paper))
+
+
+def _more(body: str, verdict: bool = False) -> str:
+    return (f'<details style="margin:14px 0 0;"><summary style="background:{SKY};color:{NAVY};font-weight:700;padding:12px 18px;cursor:pointer;">상세 펼쳐보기 · {" · ".join(re.findall(r'<b style="font-size:20px;">([^<]+)</b>', body) + (["에이전트 평가"] if verdict else []))}</summary>{body}</details>'
             if body else "")
-    return f'<div id="p{n}" style="background:#FFF;border:1px solid {EDGE};margin:0 0 26px;">{head}<div style="padding:16px 18px 18px;">{intro}{more}{_buttons(paper)}</div></div>'
+
+
+def _frame(n: int, head: str, body: str) -> str:
+    return f'<div id="p{n}" style="background:#FFF;border:1px solid {EDGE};margin:0 0 26px;">{head}<div style="padding:16px 18px 18px;">{body}</div></div>'
+
+
+def _bare(n: int, paper: dict) -> str:
+    """새 카드를 못 만든 논문(본문을 못 구했거나 모델·시간이 모자란 편). 가진 정리만 싣되 틀은 같다 —
+    옛 카드를 끼워 넣어 한 통에 두 모양이 섞였다(2026-12-29 사용자 지적). 읽은 범위는 머리에 적는다."""
+    import digest
+    import title_ko
+    short = str(paper.get("deep_status") or "") == "abstract_only"
+    sections = {} if short else digest.summary_sections(str(paper.get("arxiv_id") or ""))
+    gist = digest._one_line_gist(paper, sections)
+    repro = digest._paper_repro_label({**paper, "arxiv_id": str(paper.get("arxiv_id") or "?")})      # 초록만 있는 학술지 논문은 번호가 None 이다
+    warn = " ".join(w for w in (_warnings(paper), digest.coverage_label(str(paper.get("arxiv_id") or "")) if sections else "", repro if "✗" in repro else "") if w)
+    depth = "본문 요약" if sections else "초록만 읽음" if short and paper.get("abstract_brief") else "본문 요약 없음"      # 요약을 못 불러온 것을 초록만 읽은 것으로 적지 않는다
+    title, korean = " ".join(str(paper.get("title") or "(제목 없음)").split()), title_ko.label(paper)
+    big = korean or gist or title
+    head = (f'<div style="background:{NAVY};color:#FFF;padding:16px 20px 18px;"><div style="color:{SKY};"><b style="color:#FFF;">{n}</b> · {depth}</div>'
+            + (f'<div style="color:#FFCF7A;font-weight:700;">{e(warn)}</div>' if warn else "")
+            + f'<div style="font-size:22px;font-weight:700;line-height:1.45;margin:4px 0 6px;">{e(big.rstrip("."))}</div>{_a(digest.paper_link(paper), title, SKY)}</div>')
+    easy = " ".join(str(paper.get("plain_ko") or "").split())
+    intro = "".join(f'<div style="{"margin-top:8px;" if k else ""}">{e(x)}</div>' for k, x in enumerate(dict.fromkeys(x for x in (easy, gist if gist != big else "") if x)))
+
+    def rows(items: list[str]) -> str:
+        out = []
+        for item in items:
+            label, sep, rest = item.partition(":")
+            out.append(f"<b>{e(label)}</b><br>{e(rest.strip())}" if sep and rest.strip() and len(label) <= 24 else e(item))
+        return f'<div style="margin-top:4px;">{_ul(out)}</div>'
+    brief = [x for x in (digest._plain(digest._BULLET_RE.sub("", ln.strip())) for ln in str(paper.get("abstract_brief") or "").splitlines()) if x]
+    parts = [("개요", sections.get("overview")), ("방법", sections.get("method")), ("시험 조건", sections.get("setup")), ("결과", sections.get("results")),
+             ("주의할 점", [x for x in (sections.get("author_limits"), sections.get("limits")) if x])] if sections else [("초록 정리", brief)]
+    body = "".join(_box(name, rows([digest._plain(x) for x in items])) for name, items in parts if items)
+    if not intro and not body:
+        intro = f'<div>{e(digest._html_excerpt(paper))}</div>' if paper.get("abstract") else '<div>본문과 초록 미확보</div>'
+    return _frame(n, head, intro + _more(body) + _buttons(paper))
+
 
 
 def _trends(items: list[dict]) -> str:
@@ -443,9 +522,21 @@ def _others(result: dict, level: dict) -> str:
     for k, p in enumerate(rows, first + 1):
         url, title = digest.paper_link(p), e(" ".join(str(p.get("title") or "").split()))
         said = notes.get(k, "") if level.get("notes", True) else ""
-        text = said or title_ko.label(p).strip("() ")
+        text = said or title_ko.label(p)
         items += f'<li style="margin:0 0 6px;">' + (f'<a href="{url_attr(url)}" style="color:{ACC};">{title}</a>' if url else title) + (f"<br>{e(text)}" if text else "") + "</li>"
     return _white("그 밖의 논문", f'<ul style="margin:0;padding-left:20px;">{items}</ul>', "초록만 읽음") if items else ""
+
+
+def _hot(result: dict) -> tuple[str, str]:
+    """(첫 화면 안내, 인기 논문 칸). 그리다 실패하면 둘 다 없이 나간다."""
+    if not result.get("hot_papers"):
+        return "", ""
+    try:
+        import hot_papers
+        return hot_papers.teaser(result["hot_papers"]), hot_papers.section(result["hot_papers"])
+    except Exception as error:  # noqa: BLE001 — 부가 칸이 메일을 막지 않는다(규칙 6)
+        print(f"  [인기 논문] 그리기 실패(칸 없이): {type(error).__name__}")
+        return "", ""
 
 
 def _more_sections(result: dict, day: str) -> str:
@@ -470,11 +561,12 @@ def _old_sections(result: dict) -> str:
 def _page(result: dict, name: str, brief: dict, level: dict) -> tuple[str, dict[str, str]]:
     import digest
     images: dict[str, str] = {}
-    body = _top(result, name, brief["day"], brief)
+    hot_teaser, hot_box = _hot(result)
+    body = _top(result, name, brief["day"], brief) + hot_teaser
     for n, paper in enumerate(result.get("papers") or [], 1):
         x = brief["entries"].get(n)
-        body += _paper(n, paper, x, level, images) if x else f'<div id="p{n}">' + re.sub(r"border-radius:[^;\"]+;?", "", digest._paper_entry_html(n, paper)) + "</div>"
-    body += _others(result, level) + _more_sections(result, brief["day"])
+        body += _paper(n, paper, x, level, images) if x else _bare(n, paper)
+    body += hot_box + _others(result, level) + _more_sections(result, brief["day"])
     filtered = digest._filtered_line(result)
     stats = f"검토한 후보 {result.get('candidates_found', 0):,}편" + (f" · {filtered}" if filtered else "")
     page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{e(name)} {_md(brief["day"])}</title></head><body bgcolor="{BG}" style="margin:0;padding:0;background:{BG};">'

@@ -68,7 +68,7 @@ def test_llm_detector_sees_call_sites():
     """LLM 호출 모양 검색이 무뎌져(예: 정규식을 바꿔) 알려진 호출 지점을 못 보면 실패한다 — 그러면 위 표시 시험이 헛돈다."""
     called = set(m.llm_modules())
     assert {"summarize_engine.py", "agent_maintenance.py", "research_assets_collect.py", "trend_report.py",
-            "scripts/probe_gemini.py", "narrative_engine.py"} <= called  # 뒤 둘은 별칭 호출(se._post_gemini)이다
+            "scripts/probe_gemini.py", "narrative_engine.py", "hot_papers.py"} <= called  # 뒤 둘은 별칭 호출(se._post_gemini)이다
     assert not called & {"verify.py", "profile_scoring.py", "link_policy.py", "feedback_weights.py"}
     # 주석 속 이름은 호출이 아니다.
     assert not m.calls_llm("x = 1  # _run_agent(...) 는 여기서 안 부른다\n")
