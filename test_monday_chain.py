@@ -35,7 +35,7 @@ def test_the_weekly_table_reaches_neither_the_mail_nor_the_model():
     운영 진단이고 그 안에 검색 잡음 절이 있다(impedance spectroscopy 따위). 기간 비교는 `window_movement`
     가 매일 한다. `narrative(weekly=...)` 자리는 아직 코드에 남아 있지만 **부르는 쪽이 안 준다** —
     여기서 지키는 것은 그 사실이다."""
-    body = (ROOT / "digest.py").read_text(encoding="utf-8")
+    body = "".join((ROOT / f"{name}.py").read_text(encoding="utf-8") for name in ("digest", "digest_base", "digest_narrative", "digest_weekly"))
     assert "lines += _weekly_review_lines(scan_result)" not in body
     assert "body += _weekly_review_html(scan_result)" not in body
     scan = (ROOT / "run_profile_scan.py").read_text(encoding="utf-8")

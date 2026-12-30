@@ -268,7 +268,7 @@ def test_pure_modules_do_not_import_server():
     import ast
     from pathlib import Path
 
-    PURE = ("digest.py", "trend_report.py", "storage.py", "http_client.py",
+    PURE = ("digest.py", "digest_base.py", "digest_narrative.py", "digest_weekly.py", "trend_report.py", "storage.py", "http_client.py",
             "pacing.py", "selection.py", "profile_scoring.py", "s2_delta.py",
             "find_new_papers.py", "summarize_engine.py")
     offenders = []

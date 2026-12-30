@@ -174,7 +174,7 @@ def _card(card: dict, paper: dict) -> str:
 
 # ── 이번 주 브리프 절의 역파싱(2026-10-06 사용자 지적) ─────────────────────────────────────
 # 형식 수정본의 브리프가 아침 메일과 달랐다 — 상승·하락 두 칸·칩·주황 딱지·막대·영향 표 대신 저장 줄을 한 칸에 나열했다.
-# 저장 평문은 digest 의 평문 함수(`_window_section`·`_reserve_lines`·`_external_scout_lines`·`_profile_changes_section`)가
+# 저장 평문은 digest 의 평문 함수(`_window_section`·`_external_scout_lines`·`_profile_changes_section`)가
 # 결정적으로 쓴 것이라 그 역을 풀면 **digest 의 같은 HTML 함수**로 그릴 수 있다. 숫자·용어·URL 은 저장 글 그대로 옮긴다.
 # 한 줄이라도 형식이 맞지 않으면 `ValueError` 로 그 절만 옛 줄 렌더러로 떨어진다 — 모르는 줄을 버리거나 추측해 채우지 않는다.
 

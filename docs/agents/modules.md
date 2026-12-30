@@ -32,6 +32,9 @@
 ## 배달 (메일 · 동향 · 참고 자료 · 리뷰)
 
 - `digest.py` · `trend_report.py` · `email_delivery.py` — ⑨ 배달.
+  `digest` 는 2026-12-31 에 넷으로 나눴다(§316): `digest`(논문 카드·상태 라벨·한 통 조립) → `digest_weekly`(주간 브리프·참고 자료·꼬리말) → `digest_narrative`(동향 서술·연구 동향 상자)
+  → `digest_base`(공용 글·색·칩). import 는 이 방향으로만 한다. 바깥은 계속 `digest.X` 로 쓴다. 테스트가 `digest` 에 monkeypatch 하는 이름과 그것을 부르는 함수는 `digest.py` 에 둔다 —
+  다른 파일로 옮기면 patch 가 조용히 안 먹는다(`test_digest_split.py` 가 감시).
 - `mail_ledger.py`(발송 회차·논문 기록) · `ops_dashboard.py`(운영 화면 자료 — 화면 `review_app` 은 그리기만) ·
   `code_ladder.py`(⑦ 코드 단계: 공식→저자 연관→제3자→유사 구현→없음, 유사 구현은 표시만) · `sota_claims.py`(논문 자체 SOTA 주장 문장만, 미검증 표시) →
   `research_frontier.py`(성능 동향 — `arxiv_tables` 표 셀 → `performance_results`(이름·값 규칙은 `test_extraction_labels.py` 가 지킨다. 거르는 규칙을 더할 때는 남겨야 할 짝도 같이 시험하고 표 전체가 아니라 열·행 단위로 거른다, §304·§306 `test_table_review_fixes.py`) → 관측 DB `frontier_store` → 프로필·날짜마다 최대 5편 `external_evidence` 외부 비교(`research_frontier.MAX_EXTERNAL_PER_DAY`),

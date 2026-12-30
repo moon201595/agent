@@ -98,7 +98,6 @@ def test_overview_depth_reads_real_mail_card(tmp_path, monkeypatch):
     import digest
     db, now, paper = _card_case(tmp_path, monkeypatch)
     # 외부 조회 없이 실제 평문 카드 생성 함수를 탄다.
-    monkeypatch.setattr(digest, 'frontier_lines', lambda p: [])
     monkeypatch.setattr(digest, '_paper_retraction_label', lambda p: '')
     monkeypatch.setattr(digest, 'injection_label', lambda aid: '')
     text = '■ 오늘의 핵심 논문 1편\n\n' + digest._paper_entry(1, paper)
