@@ -185,6 +185,21 @@ def test_rewriting_everything_falls_back_to_the_old_text(monkeypatch):
     assert "하나다." in item["body"] and "바꿨다" not in item["body"] and item["new_steps"][-1]
 
 
+@pytest.mark.parametrize("before, after, same", [
+    ([("가", "나")], [("가", "나")], True),
+    ([("가", "나", "다")], [("나", "다")], False),                       # 3주가 지난 흐름 하나가 빠짐
+    ([("가", "나"), ("라", "마")], [("가", "나")], False),               # 주제 하나가 통째로 사라짐
+])
+def test_expired_flow_is_not_called_the_same_mail(monkeypatch, before, after, same):
+    """더해진 것이 없어도 빠진 것이 있으면 "같음" 이 아니다(2026-12-30 — 1/4 메일을 미리 돌려 보니 주제가 사라진 날에도 "같음" 이었다)."""
+    monkeypatch.setattr(C, "ask", lambda *a: pytest.fail("모델을 부르면 안 된다"))
+    full = [chain(*names) for names in before]
+    state = {"day": "2026-12-30", "trends": [{"title": c["name"], "steps": [[s["date"], s["name"]] for s in c["steps"]], "paras": [["글이다."]]} for c in full]}
+    left = [{**c, "steps": [s for s in c["steps"] if s["name"] in names]} for c, names in zip(full, after)]
+    items = T.compose(left, state, {}, time.monotonic() + 60)
+    assert not any(any(t["new_steps"]) for t in items) and ("12/30 메일과 같음" in M._trends(items)) is same
+
+
 def test_commit_round_trip_and_bootstrap_from_plain_mail(tmp_path):
     items = T.compose([chain("가", "나")], STATE, {}, time.monotonic() + 60)
     T.commit(tmp_path, "team_robot", items, "2026-12-23")

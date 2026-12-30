@@ -137,6 +137,8 @@ def match(state: dict | None, chains: list[dict]) -> list[dict | None]:
 def compose(chains: list[dict], state: dict | None, written: dict[int, dict], deadline: float) -> list[dict]:
     """메일에 싣는 모양. written 은 처음 나온 주제에 새로 쓴 글({순번: {title, body}}). 이어 쓰기가 실패하면 지난 글을 그대로 두고 경과만 굵게 한다."""
     out = []
+    # 3주가 지나 빠진 흐름·주제도 달라진 것이다. 더해진 것만 보면 주제가 사라진 날에도 "지난 메일과 같음" 이 된다(2026-12-30, 1/4 를 미리 돌려 확인).
+    same = sorted(sorted(_keys(c)) for c in chains) == sorted(sorted({tuple(s) for s in t["steps"]}) for t in (state or {}).get("trends") or [])
     for i, (c, old) in enumerate(zip(chains, match(state, chains))):
         if old:
             try:
@@ -151,7 +153,7 @@ def compose(chains: list[dict], state: dict | None, written: dict[int, dict], de
             paras = [[{"text": s, "new": True} for s in _sentences(p)] for p in (new.get("body") or "").split("\n") if p.strip()]
         steps = [(s["date"], s["name"]) for s in c["steps"]]
         out.append({"title": title, "body": "\n".join(" ".join(x["text"] for x in p) for p in paras), "days": c["days"], "papers": c["papers"], "first": c["first"],
-                    "last": c["last"], "steps": steps, "paras": paras, "new_steps": [s not in before for s in steps], "base_day": (state or {}).get("day", "")})
+                    "last": c["last"], "steps": steps, "paras": paras, "new_steps": [s not in before for s in steps], "base_day": (state or {}).get("day", ""), "same": same})
     return out
 
 

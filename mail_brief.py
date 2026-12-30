@@ -506,7 +506,7 @@ def _bare(n: int, paper: dict) -> str:
 
 
 def _trends(items: list[dict]) -> str:
-    """지난 메일과 달라진 문장·날짜만 굵게. 달라진 것이 없으면 그렇게 적는다."""
+    """지난 메일과 달라진 문장·날짜만 굵게. 더해진 것도 빠진 것도 없는 날만 "같음" 이라고 적는다."""
     out, any_new, base = "", False, next((t["base_day"] for t in items if t.get("base_day")), "")
     for t in items:
         body = ""
@@ -522,7 +522,7 @@ def _trends(items: list[dict]) -> str:
             steps += f'<tr valign="top"><td style="padding-right:14px;white-space:nowrap;">{day}</td><td>{text}</td></tr>'
         out += (f'<div style="border-top:1px solid {RULE};margin-top:14px;padding-top:12px;"><b style="font-size:18.5px;"><span style="color:{ACC};">{e(t["title"])}</span> {t["days"]}일 · 논문 {t["papers"]}편 · {_md(t["first"])}~{_md(t["last"])}</b>'
                 f'{body}<div style="margin-top:8px;color:{SUB};">경과<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:16px;line-height:1.7;color:{SUB};">{steps}</table></div></div>')
-    note = f"{_md(base)} 메일과 같음" if base and not any_new else ""
+    note = f"{_md(base)} 메일과 같음" if base and not any_new and all(t.get("same") for t in items) else ""
     return _box("연구 동향 (최근 3주)", (f' <span style="color:{SUB};">{note}</span>' if note else "") + out)
 
 
