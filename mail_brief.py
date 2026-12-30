@@ -1,4 +1,4 @@
-"""⑨ 배달 — 새 메일 양식(2026-12-23 사용자 확정): 연구 동향 → 오늘의 요점 → 논문마다 그림·문제·방법·시험 조건·결과 표·비교·에이전트 평가.
+"""⑨ 배달 — 새 메일 양식(2026-12-23 사용자 확정): 연구 동향 → 오늘의 요점 → 논문마다 그림·문제·방법·시험 조건·결과 표·비교·에이전트의 평가.
 
 - 사용자가 정한 모양: 띠·둥근 모서리 없음, 구역은 모두 같은 연회색, 평가만 진회색, 표는 이 논문의 행만 칠함, 동향에서 달라진 문장만 굵게.
 - 켜는 곳: `<data>/mail_brief/config.json` 의 `profiles`. 없으면 아무 일도 하지 않고 옛 양식이 나간다. 만들다 실패해도 옛 양식이 나간다(규칙 6).
@@ -372,7 +372,7 @@ def _figure(x: dict, images: dict, link: str = "") -> str:
     cid = f"fig-{x['id'].replace('.', '-')}"
     images[cid] = f["file"]
     text = f["text"].rstrip(".")
-    credit = source + (f"({x['license']}, 화면 캡처)" if x["license"].upper().startswith("CC") else "(화면 캡처)")
+    credit = source + (f"({x['license']})" if x["license"].upper().startswith("CC") else "")
     # 세로로 긴 그림은 폭을 줄여 한 화면에 전체가 들어오게 한다(2026-12-29 사용자 결정 "전체적인 이미지 사이즈를 줄이면 되지")
     wide = min(920, round(SCREEN_HEIGHT * f["width"] / f["height"])) if f.get("width") and f.get("height") else 920
     return (f'<img src="cid:{cid}" width="{wide}" alt="{e((text or source)[:60])}" style="display:block;width:100%;max-width:{wide}px;height:auto;margin:14px 0 4px;">'
@@ -409,7 +409,7 @@ def _verdict(r: dict) -> str:
         items = "".join(f'<div style="border-top:1px solid {SPLIT};margin-top:12px;padding-top:10px;"><b style="color:{tint};">{e(p["point"].rstrip("."))}</b><br>{e(p["why"])}'
                         + (f'<span style="color:{DIM};">{_cite(p["cite"])}</span>' if p["cite"] else "") + "</div>" for p in rows)
         return f'<div style="display:inline-block;width:100%;max-width:424px;vertical-align:top;font-size:16px;margin:14px 18px 0 0;"><b style="font-size:19px;color:{tint};">{label}</b>{items}</div>'
-    return (f'<div style="background:{DARK};color:{SOFT};padding:16px 18px 18px;margin:14px 0 0;"><b style="font-size:19px;color:#FFF;">에이전트 평가</b> <span style="color:{DIM};">논문의 주장이 아니라 읽고 판단한 의견</span>'
+    return (f'<div style="background:{DARK};color:{SOFT};padding:16px 18px 18px;margin:14px 0 0;"><b style="font-size:19px;color:#FFF;">에이전트의 평가</b>'
             f'<div style="font-size:0;">{half("좋은 점", GOOD, r["good"])}{half("애매한 점", WEAK, r["unsure"])}</div>'
             f'<div style="border-top:2px solid {DIM};margin-top:20px;padding-top:12px;"><b style="font-size:19px;color:{SUM};">총평</b><br>{e(r["verdict"])}</div></div>')
 
@@ -462,7 +462,7 @@ def _paper(n: int, paper: dict, x: dict, level: dict, images: dict) -> str:
 
 
 def _more(body: str, verdict: bool = False) -> str:
-    return (f'<details style="margin:14px 0 0;"><summary style="background:{SKY};color:{NAVY};font-weight:700;padding:12px 18px;cursor:pointer;">상세 펼쳐보기 · {" · ".join(re.findall(r'<b style="font-size:20px;">([^<]+)</b>', body) + (["에이전트 평가"] if verdict else []))}</summary>{body}</details>'
+    return (f'<details style="margin:14px 0 0;"><summary style="background:{SKY};color:{NAVY};font-weight:700;padding:12px 18px;cursor:pointer;">상세 펼쳐보기 · {" · ".join(re.findall(r'<b style="font-size:20px;">([^<]+)</b>', body) + (["에이전트의 평가"] if verdict else []))}</summary>{body}</details>'
             if body else "")
 
 
@@ -514,22 +514,29 @@ def _trends(items: list[dict]) -> str:
             any_new |= any(s["new"] for s in p)
             body += f'<div style="margin-top:6px;">{" ".join(f"<b>{e(s["text"])}</b>" if s["new"] and base else e(s["text"]) for s in p)}</div>'
         any_new |= any(t["new_steps"])
-        steps = " → ".join(f"<b>{_md(d)} {e(name)}</b>" if new and base else f"{_md(d)} {e(name)}" for (d, name), new in zip(t["steps"], t["new_steps"]))
+        steps = ""                                           # 날짜마다 한 줄, 화살표 없이(2026-12-30 사용자 결정)
+        for (d, name), new in zip(t["steps"], t["new_steps"]):
+            day, text = _md(d), e(name)
+            if new and base:
+                day, text = f"<b>{day}</b>", f"<b>{text}</b>"
+            steps += f'<tr valign="top"><td style="padding-right:14px;white-space:nowrap;">{day}</td><td>{text}</td></tr>'
         out += (f'<div style="border-top:1px solid {RULE};margin-top:14px;padding-top:12px;"><b style="font-size:18.5px;"><span style="color:{ACC};">{e(t["title"])}</span> {t["days"]}일 · 논문 {t["papers"]}편 · {_md(t["first"])}~{_md(t["last"])}</b>'
-                f'{body}<div style="margin-top:6px;color:{SUB};">경과 {steps}</div></div>')
-    note = "" if not base else f"본문의 굵은 글씨는 {_md(base)} 메일 뒤에 달라진 부분" if any_new else f"{_md(base)} 메일과 같음"
+                f'{body}<div style="margin-top:8px;color:{SUB};">경과<table role="presentation" cellpadding="0" cellspacing="0" style="font-size:16px;line-height:1.7;color:{SUB};">{steps}</table></div></div>')
+    note = f"{_md(base)} 메일과 같음" if base and not any_new else ""
     return _box("연구 동향 (최근 3주)", (f' <span style="color:{SUB};">{note}</span>' if note else "") + out)
 
 
 def _top(result: dict, name: str, day: str, brief: dict) -> str:
+    """머리 상자: 연구 동향 → 이번 주 인기 논문 → 오늘의 요점(2026-12-30 사용자 결정). 메일 안에서 옮겨 가는 링크(#)는 쓰지 않는다 —
+    Dooray 에서 누르면 그 자리가 아니라 Dooray 첫 화면으로 나간다."""
     import digest
     lead, trends = brief["lead"], [t for t in result.get("research_trends") or [] if "paras" in t]
     outage = digest.source_outage_line(result)
     rows = ""
     for k, x in enumerate((lead or {}).get("lines") or [], 1):
-        refs = " ".join(f'<a href="#p{n}" style="color:{ACC};">[{n}]</a>' for n in x["papers"])
+        refs = f'<b style="color:{SUB};">{" ".join(f"[{n}]" for n in x["papers"])}</b>'
         rows += f'<div style="{f"border-top:1px solid {RULE};margin-top:10px;" if k > 1 else ""}padding-top:8px;"><b>{k}. {e(x["point"].rstrip("."))}</b><br>{e(x["text"])} {refs}</div>'
-    body = (f'<div style="color:#B00020;font-weight:700;margin-top:12px;">{e(outage)}</div>' if outage else "") + (_trends(trends) if trends else "") + (_box("오늘의 요점", rows) if rows else "")
+    body = (f'<div style="color:#B00020;font-weight:700;margin-top:12px;">{e(outage)}</div>' if outage else "") + (_trends(trends) if trends else "") + _hot(result) + (_box("오늘의 요점", rows) if rows else "")
     return (f'<div style="background:#FFF;border:1px solid {EDGE};margin:0 0 26px;"><div style="background:{NAVY};color:#FFF;padding:18px 20px;"><div style="color:{SKY};">{e(name)} 연구 브리핑 · {e(day)}</div>'
             f'<div style="font-size:26px;font-weight:700;line-height:1.4;">{e((lead or {}).get("headline") or "오늘의 논문 " + str(len(result.get("papers") or [])) + "편")}</div></div>'
             + (f'<div style="padding:4px 18px 18px;">{body}</div>' if body else "") + "</div>")
@@ -556,16 +563,16 @@ def _others(result: dict, level: dict) -> str:
     return _white("그 밖의 논문", f'<ul style="margin:0;padding-left:20px;">{items}</ul>', "초록만 읽음") if items else ""
 
 
-def _hot(result: dict) -> tuple[str, str]:
-    """(첫 화면 안내, 인기 논문 칸). 그리다 실패하면 둘 다 없이 나간다."""
+def _hot(result: dict) -> str:
+    """이번 주 인기 논문 칸. 그리다 실패하면 칸 없이 나간다."""
     if not result.get("hot_papers"):
-        return "", ""
+        return ""
     try:
         import hot_papers
-        return hot_papers.teaser(result["hot_papers"]), hot_papers.section(result["hot_papers"])
+        return hot_papers.section(result["hot_papers"])
     except Exception as error:  # noqa: BLE001 — 부가 칸이 메일을 막지 않는다(규칙 6)
         print(f"  [인기 논문] 그리기 실패(칸 없이): {type(error).__name__}")
-        return "", ""
+        return ""
 
 
 def _more_sections(result: dict, day: str) -> str:
@@ -590,17 +597,16 @@ def _old_sections(result: dict) -> str:
 def _page(result: dict, name: str, brief: dict, level: dict) -> tuple[str, dict[str, str]]:
     import digest
     images: dict[str, str] = {}
-    hot_teaser, hot_box = _hot(result)
-    body = _top(result, name, brief["day"], brief) + hot_teaser
+    body = _top(result, name, brief["day"], brief)
     for n, paper in enumerate(result.get("papers") or [], 1):
         x = brief["entries"].get(n)
         body += _paper(n, paper, x, level, images) if x else _bare(n, paper)
-    body += hot_box + _others(result, level) + _more_sections(result, brief["day"])
+    body += _others(result, level) + _more_sections(result, brief["day"])
     filtered = digest._filtered_line(result)
     stats = f"검토한 후보 {result.get('candidates_found', 0):,}편" + (f" · {filtered}" if filtered else "")
     page = (f'<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>{e(name)} {_md(brief["day"])}</title></head><body bgcolor="{BG}" style="margin:0;padding:0;background:{BG};">'
             f'<div style="background:{BG};"><div style="max-width:960px;margin:0 auto;padding:18px 12px;{FONT}font-size:16px;line-height:1.7;color:{INK};word-break:keep-all;overflow-wrap:anywhere;">{body}'
-            f'<div style="color:#43525F;padding:4px 6px;">{e(stats)}<br>표와 문장의 수치는 프로그램이 원문 표의 칸이나 문장에서 옮겨 적는다. 에이전트 평가와 앞서 보낸 논문과의 관계는 원문에 없는 해석이다. '
+            f'<div style="color:#43525F;padding:4px 6px;">{e(stats)}<br>표와 문장의 수치는 프로그램이 원문 표의 칸이나 문장에서 옮겨 적는다. 에이전트의 평가와 앞서 보낸 논문과의 관계는 원문에 없는 해석이다. '
             '괄호는 근거가 있는 절과 표. 그림의 저작권은 각 논문 저자에게 있다.</div></div></div></body></html>')
     return page, images
 

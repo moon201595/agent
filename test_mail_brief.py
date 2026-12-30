@@ -221,9 +221,9 @@ def test_render_follows_the_agreed_look(result, brief):
     page, images = M.render(result, "로봇", brief)
     assert images == {"fig-2612-00001": b"jpeg"} and 'src="cid:fig-2612-00001"' in page
     assert "border-radius" not in page and "border-left" not in page and page.count("<div") == page.count("</div>")
-    assert page.index("연구 동향 (최근 3주)") < page.index("오늘의 요점") < page.index("에이전트 평가") < page.index("그 밖의 논문")
+    assert page.index("연구 동향 (최근 3주)") < page.index("오늘의 요점") < page.index("에이전트의 평가") < page.index("그 밖의 논문")
     assert page.count(f'bgcolor="{M.ROW}"') == 1 and "이 논문" in page and "<b>72.5</b>" in page and "<b>4.0</b>" in page
-    assert "무엇을 한다." in page and "초록 기준, 결과 미확인" not in page and "<b>12/03 다</b>" in page
+    assert "무엇을 한다." in page and "초록 기준, 결과 미확인" not in page and "<b>12/03</b>" in page and "<b>다</b>" in page
 
 
 def test_oversize_mail_is_trimmed_before_sending(result, brief, monkeypatch):
@@ -452,7 +452,7 @@ def test_paper_detail_is_a_closed_toggle_and_figure_stays_visible(result, brief)
     shown, inside = card[:card.index("<details")], card[card.index("<details"):card.index("</details>")]
     assert "<details open" not in page and page.count("<details") == page.count("</details>") == len(brief["entries"])
     assert "cid:" in shown and "cid:" not in inside
-    assert all(x in inside and x not in shown for x in ("시험 조건", "에이전트 평가"))
+    assert all(x in inside and x not in shown for x in ("시험 조건", "에이전트의 평가"))
 
 
 @pytest.mark.parametrize("testbed, want", [("실제 환경의 웹 에이전트 40개 과제", ""), ("실물 로봇 UR7e 와 시뮬레이션", "시뮬레이션과 실제 로봇"), ("Franka 로봇 실물 실험", "실제 로봇"), ("LoCoMo 벤치마크", "")])
@@ -505,9 +505,34 @@ def test_cited_or_missing_experiments_are_not_shown_as_done(testbed):
     assert M._environment(testbed) == ""
 
 
-def test_jump_targets_survive_the_link_audit(result, brief):
-    page = link_policy.audit_html(M.render(result, "로봇", brief)[0], lambda u: u)[0]
-    assert 'href="#p1"' in page and 'id="p1"' in page
+def test_popular_papers_sit_once_between_trends_and_points(result, brief):
+    """같은 논문이 안내 칸과 본 칸에 두 번 나왔다(2026-12-30 사용자 지적). 연구 동향 바로 아래 한 번만 싣는다."""
+    result["hot_papers"] = {"items": [{"arxiv_id": "2612.00001", "title": "OneFlow: Fast", "upvotes": 93, "day": "2026-12-24", "line": "한 줄", "repo": None}]}
+    page = M.render(result, "로봇", brief)[0]
+    assert page.count("이번 주 인기 논문") == page.count("OneFlow: Fast") == 1
+    assert page.index("연구 동향 (최근 3주)") < page.index("이번 주 인기 논문") < page.index("오늘의 요점") < page.index('id="p1"')
+
+
+def test_trend_steps_are_one_line_per_day():
+    """경과는 날짜마다 한 줄, 화살표 없이, 달라진 날만 굵게(2026-12-30 사용자 결정)."""
+    trend = {"title": "주제", "days": 3, "papers": 3, "first": "2026-12-22", "last": "2026-12-28", "base_day": "2026-12-27", "paras": [],
+             "steps": [["2026-12-22", "가 <b>"], ["2026-12-23", "나"], ["2026-12-28", "다"]], "new_steps": [False, False, True]}
+    rows = re.findall(r"<tr.*?</tr>", M._trends([trend]))
+    assert [re.sub(r"<[^>]+>", "", r) for r in rows] == ["12/22가 &lt;b&gt;", "12/23나", "12/28다"]
+    assert ["<b>" in r for r in rows] == [False, False, True]
+
+
+def test_no_needless_notes(result, brief):
+    """당연한 말은 적지 않는다(2026-12-30 사용자 요청). 라이선스 표시는 남긴다."""
+    page = M.render(result, "로봇", brief)[0]
+    assert "화면 캡처" not in page and "읽고 판단한 의견" not in page and "굵은 글씨" not in page and "에이전트의 평가</b>" in page and "CC BY 4.0" in page
+
+
+def test_no_links_that_jump_inside_the_mail(result, brief):
+    """Dooray 에서 메일 안 이동 링크를 누르면 Dooray 첫 화면으로 나간다(2026-12-30 사용자 확인)."""
+    result["hot_papers"] = {"items": [{"arxiv_id": "2612.00001", "title": "OneFlow", "upvotes": 93, "day": "2026-12-24"}]}
+    page = M.render(result, "로봇", brief)[0]
+    assert 'href="#' not in page and "[1]" in page
 
 
 def test_url_is_not_edited():

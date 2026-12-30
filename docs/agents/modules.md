@@ -47,7 +47,8 @@
   `<data>/base_review/config.json`(커밋 밖, 저장소가 공개).
   `run_daily_scan.sh` 가 참고 자료 수집 뒤 `--due` 로 부른다 — 회차가 아니면 참고문헌만 조금 받는다. 운영 화면 주기 선택은 `SCHEDULES` 전체를 안다
   (두 값만 두면 이 프로필을 여는 순간 manual 로 덮어쓴다).
-- `hot_papers.py`(이번 주 인기 논문, 2026-12-29 §309). Hugging Face Papers 최근 7일을 Python 이 직접 받아 로봇·에이전트 메일에 하루 2편, 주간 관리일에 누락 점검 표를 싣는다.
+- `hot_papers.py`(이번 주 인기 논문, 2026-12-29 §309). Hugging Face Papers 최근 7일을 Python 이 직접 받아 로봇·에이전트 메일의 연구 동향 바로 아래에 하루 2편(§312), 주간 관리일에 누락 점검 표를 싣는다.
+  **메일 안에서 옮겨 가는 링크(`href="#…"`)를 만들지 않는다** — Dooray 에서 누르면 Dooray 첫 화면으로 나간다. `test_no_links_that_jump_inside_the_mail` 이 감시한다.
   검색이 놓치고 지금 키워드에도 안 걸리는 논문은 주간 관리의 E 근거(`source_type=hf_papers`)가 된다. upvote 를 순위·가중치에 넣지 않는다. 게재 기록은 `<data>/mail_brief/hot/`.
 - `mail_weekly.py`(새 메일 양식의 주간 브리프·참고 자료·검색 기준 구역, 2026-12-29 §307). 값은 `digest` 와 같은 dict 를 읽고 모양과 명사형 문구만 정한다.
   평문과 옛 양식(비전·형식 수정본)의 문구는 `saved_digest` 가 글자 그대로 되읽으므로 여기 맞춰 바꾸지 않는다. 정찰 단계·상태를 늘리면 `STAGE`·`STATUS` 에도 넣는다.

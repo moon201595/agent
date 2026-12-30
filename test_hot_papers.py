@@ -247,12 +247,12 @@ def hot(hub, tmp_path, monkeypatch):
     return H.build(None, "team_agent", {}, NOW, tmp_path, weekly=True)
 
 
-def test_box_and_teaser(hot):
-    box, top = H.section(hot), H.teaser(hot)
-    assert 'id="hot"' in box and 'href="#hot"' in top and "GameBench <b>upvote 241</b>" in top
+def test_box(hot):
+    box = H.section(hot)
+    assert 'id="hot"' in box and "GameBench" in box and ">241<" in box
     assert "설명 &lt;b&gt;하나" in box and "https://github.com/a/b" in box and "border-radius" not in box
     assert all(link_policy.safe_link(u) for u in __import__("re").findall(r'href="(https[^"]+)"', box))
-    assert H.section(None) == H.teaser({"items": []}) == H.plain(None) == ""
+    assert H.section(None) == H.section({"items": []}) == H.plain(None) == ""
 
 
 def test_weekly_counts_add_up(hot):
@@ -272,7 +272,7 @@ def test_unjudged_papers_are_not_counted_as_missed():
 
 def test_draw_failure_leaves_the_mail(hot, monkeypatch):
     monkeypatch.setattr(H, "section", lambda hot: 1 / 0)
-    assert mail_brief._hot({"hot_papers": hot}) == ("", "")
+    assert mail_brief._hot({"hot_papers": hot}) == ""
 
 
 # ── 연결 ──

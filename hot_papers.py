@@ -316,26 +316,15 @@ def for_brief(db: Path, profile_id: str, now: datetime) -> list[dict]:
 
 # ── 그리기 ────────────────────────────────────────────────────────────────────────────
 LINE_EDGE = "#8FB3D6"
-NOTE = "초록 기반 모델 요약, upvote는 관심도이며 성능·품질의 근거 아님"
+NOTE = "upvote : 관심도"
 
 
 def _link(paper: dict) -> str:
     return f"https://arxiv.org/abs/{paper['arxiv_id']}"
 
 
-def teaser(hot: dict | None) -> str:
-    """메일 첫 화면의 안내. 칸은 긴 카드 다섯 장 아래라 여기 없으면 못 보고 지나간다."""
-    from mail_brief import INK, NAVY, e
-    items = (hot or {}).get("items") or []
-    if not items:
-        return ""
-    rows = "".join(f'<li>{e(p["title"].split(":")[0])} <b>upvote {p["upvotes"]}</b></li>' for p in items)
-    return (f'<div style="background:#FFF;border:1px solid {LINE_EDGE};color:{INK};padding:10px 16px;margin:0 0 26px;">'
-            f'<a href="#hot" style="color:{NAVY};font-weight:700;font-size:18px;">{NAME} {len(items)}편</a><ul style="margin:4px 0 0;padding-left:20px;">{rows}</ul></div>')
-
-
 def section(hot: dict | None) -> str:
-    """제목 줄만 하늘색, 내용은 흰색, upvote 는 남색 사각형(2026-12-29 사용자 확정 — 주황·노랑은 쓰지 않는다)."""
+    """제목 줄만 하늘색, 내용은 흰색, upvote 는 남색 사각형(2026-12-29 사용자 확정 — 주황·노랑은 쓰지 않는다). 머리 상자의 연구 동향 바로 아래에 놓인다."""
     import link_policy
     from mail_brief import ACC, EDGE, INK, NAVY, SKY, SUB, _md, e, url_attr
     items = (hot or {}).get("items") or []
@@ -351,7 +340,7 @@ def section(hot: dict | None) -> str:
                  f'<div style="font-size:24px;font-weight:700;line-height:1.2;">{p["upvotes"]}</div><div style="font-size:14px;line-height:1.3;">upvote</div></div></td>'
                  f'<td style="{top}padding:14px 16px;color:{INK};"><div style="font-size:18px;font-weight:700;line-height:1.45;"><a href="{url_attr(_link(p))}" style="color:{ACC};">{e(p["title"])}</a></div>'
                  f'{line}<div style="color:{SUB};font-size:15px;margin-top:2px;">{meta}</div></td></tr>')
-    return (f'<div id="hot" style="background:#FFF;border:1px solid {LINE_EDGE};margin:0 0 18px;"><div style="background:{SKY};color:{NAVY};padding:12px 16px;">'
+    return (f'<div id="hot" style="background:#FFF;border:1px solid {LINE_EDGE};margin:14px 0 0;"><div style="background:{SKY};color:{NAVY};padding:12px 16px;">'
             f'<span style="font-size:22px;font-weight:700;">{NAME}</span> <span style="font-size:15px;color:{SUB};">Hugging Face Papers 최근 {WINDOW_DAYS}일 upvote 상위</span></div>'
             f'<table role="presentation" cellpadding="0" cellspacing="0" width="100%" bgcolor="#FFFFFF" style="border-collapse:collapse;font-size:16px;">{rows}</table>'
             f'<div style="color:{SUB};font-size:15px;padding:0 16px 12px;">{NOTE}</div></div>')
