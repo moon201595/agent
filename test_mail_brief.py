@@ -94,6 +94,17 @@ def test_polish_leaves_original_table_cells(doc):
 
 
 # ── 그림 ──
+@pytest.mark.parametrize("label", ["图 1:", "圖 1:", "図 1:", "그림 1:", "Fig. 1.", "Abbildung 1:", "Figura 1:"])
+def test_figure_label_in_other_languages(label):
+    """영어 이름만 보면 실패한다 — 본문은 영어인데 번호가 "图 1" 인 논문이 그림 없이 나갔다(2612.46224, 2026-12-31)."""
+    assert [(f["id"], f["number"]) for f in F.catalogue(PAGE.replace("Figure 1:", label))] == [("S1.F1", "1")]
+
+
+def test_caption_without_figure_label_is_still_left_out():
+    """번호 이름을 아무 낱말로나 넓히면 실패한다."""
+    assert F.catalogue(PAGE.replace("Figure 1:", "Algorithm 1:")) == []
+
+
 def test_figure_catalogue_and_document_are_sanitised():
     assert [f["id"] for f in F.catalogue(PAGE)] == ["S1.F1"] and F.license_of(PAGE) == "CC BY 4.0"
     page = F.document(PAGE, "S1.F1")

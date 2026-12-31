@@ -310,7 +310,9 @@ def test_html_stays_under_gmail_limit_with_real_stored_summaries(db_with_summary
     biggest = open(real[0], encoding="utf-8").read()
 
     papers = []
-    for i in range(8):                     # max_items 기본값보다 넉넉하게
+    # 실제 편수(세 프로필 모두 5편)로 잰다. 가장 긴 요약을 다섯 번 넣는 것으로 이미 최악이다 — 8편으로 재던 때는 24,052자 요약이 들어온 날
+    # 나갈 일 없는 메일이 상한을 넘어 실패했다(2026-12-31, 사용자 결정).
+    for i in range(5):
         aid = f"p{i}"
         _seed(db_with_summary_path, aid, markdown=biggest, total=31, matched=28)
         papers.append(_paper(aid, abstract="x" * 3000))

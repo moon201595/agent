@@ -56,6 +56,10 @@ def _soup(html: str):
     return BeautifulSoup(html, "lxml")
 
 
+# 본문이 영어여도 저자가 쓴 LaTeX 언어 설정에 따라 번호만 "图 1" 로 나온다 — "Fig" 만 보다가 그림 91개짜리 논문이 그림 없이 나갔다(2612.46224, 2026-12-31).
+_FIGURE_LABEL = re.compile(r"(?i)(?:fig(?:ure|ura|\.)?|abb(?:ildung|\.)|图|圖|図|그림)\s*([A-Z]?\.?\d+)")
+
+
 def catalogue(html: str) -> list[dict]:
     """그림 목록 [{id, number, caption}]. 그림 안에 볼 것(img·svg·object)이 있는 가장 바깥 figure 만."""
     out = []
@@ -64,7 +68,7 @@ def catalogue(html: str) -> list[dict]:
             continue
         caps = [c for c in fig.find_all("figcaption") if c.find_parent("figure") is fig] or fig.find_all("figcaption")
         caption = " ".join(caps[-1].get_text(" ", strip=True).split()) if caps else ""
-        m = re.match(r"(?i)fig(?:ure|\.)?\s*([A-Z]?\.?\d+)", caption)
+        m = _FIGURE_LABEL.match(caption)
         if m and re.fullmatch(r"[\w.]+", fig["id"]):
             # 글자를 SVG 로 얹은 그림은 대체 글꼴 때문에 글이 조금 겹칠 수 있다 — 고를 때 뒤로 미루게 알려 준다
             out.append({"id": fig["id"], "number": m[1], "caption": caption[:700], "text_heavy": len(fig.find_all("foreignobject")) > 14})

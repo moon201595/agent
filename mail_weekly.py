@@ -269,13 +269,20 @@ def _changes(result: dict) -> str:
 
 # ── 날마다 나가는 부가 구역 ───────────────────────────────────────────────────────────
 def _assets(result: dict) -> str:
-    """참고 자료. 상자 안은 옛 양식의 그리기 함수를 그대로 쓰고, 회색 띠로 보이던 제목 줄과 이름 셋만 바꾼다."""
-    page = digest.research_assets_html(result.get("research_assets") or [])
+    """참고 자료. 상자 안은 옛 양식의 그리기 함수를 그대로 쓰고, 회색 띠로 보이던 제목 줄 · 이름 셋 · 글자 크기만 바꾼다."""
+    items = result.get("research_assets") or []
+    page = digest.research_assets_html(items)
     if not page:
         return ""
-    for old, new in ((digest._h1(digest.RESEARCH_ASSETS_TITLE), ""), (digest._guide_html(digest.RESEARCH_ASSETS_NOTE), _note(ASSETS_NOTE, "0 0 10px")),
-                     (digest._h2("이해에 도움이 되는 부분"), digest._h2("참고 지점")), (digest._h2("공식 자료에 적힌 것"), digest._h2("공식 자료 기재 내용"))):
+    # 옛 소제목은 13px 라 자료 이름이 본문보다 작았다(2026-12-31 사용자 지적). 이름은 논문 카드의 칸 제목과 같은 20px, 나머지 제목은 18px, 글은 16px.
+    head = lambda text, size: digest._h2(text).replace("font-size:13px", f"font-size:{size}px")
+    swaps = [(digest._h1(digest.RESEARCH_ASSETS_TITLE), ""), (digest._guide_html(digest.RESEARCH_ASSETS_NOTE), _note(ASSETS_NOTE, "0 0 10px")),
+             (digest._h2("이해에 도움이 되는 부분"), head("참고 지점", 18)), (digest._h2("공식 자료에 적힌 것"), head("공식 자료 기재 내용", 18))]
+    swaps += [(digest._h2(name), head(name, 20)) for name in (f"{n}. {item['name']}" for n, item in enumerate(items, 1))]
+    for old, new in swaps:
         page = page.replace(old, new)
+    page = re.sub(r"font-size:1[34]px;line-height:1\.55", "font-size:16px;line-height:1.6", page)
+    page = page.replace('<ul style="', '<ul style="font-size:16px;line-height:1.6;')       # 글머리 줄은 크기가 없어 상자의 15px 를 물려받는다
     return _white("참고 자료", re.sub(r"border-radius:[^;\"]+;?", "", page))
 
 

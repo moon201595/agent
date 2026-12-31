@@ -118,6 +118,18 @@ def test_changes_and_daily_sections_keep_their_values(full):
     assert "실행 미확인" in W._assets(full)                                    # 돌려 보지 않았다는 사실은 줄여 써도 남긴다
 
 
+def test_reference_section_text_is_large_enough(full):
+    """자료 이름이 본문보다 작으면 실패한다 — 옛 소제목 13px 가 그대로 나갔다(2026-12-31 사용자 지적)."""
+    items = [{**full["research_assets"][0], "name": name} for name in ("Repo", "A & B")]
+    page = W._assets({"research_assets": items})
+    assert not re.search(r"font-size:1[0-4]px", page)
+    assert page.count('<ul style="font-size:16px') == 2
+    for name in ("1. Repo", "2. A &amp; B"):
+        assert re.search(r"font-size:20px[^>]*>" + re.escape(name) + "<", page)
+    for label in ("참고 지점", "공식 자료 기재 내용"):
+        assert len(re.findall(r"font-size:18px[^>]*>" + label + "<", page)) == 2
+
+
 def test_flow_shows_rate_changes_with_sign(full):
     text = _text(W._flow(full))
     assert "비율 상승 1개" in text and "world model 12.5% +7.0%p 90편 직전 60편" in text and "digital twin 5.6% −8.2%p 40편 직전 150편" in text
